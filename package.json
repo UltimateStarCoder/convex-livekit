@@ -38,7 +38,8 @@
   },
   "files": [
     "dist",
-    "src"
+    "src",
+    "!src/**/*.test.ts"
   ],
   "exports": {
     "./package.json": "./package.json",
@@ -70,9 +71,6 @@
     "convex": "^1.36.1",
     "react": "^18.3.1 || ^19.0.0"
   },
-  "dependencies": {
-    "livekit-server-sdk": "^2.15.3"
-  },
   "devDependencies": {
     "@convex-dev/eslint-plugin": "^1.2.2",
     "@edge-runtime/vm": "^5.0.0",
@@ -103,5 +101,8 @@
     "ws": "8.20.1"
   },
   "types": "./dist/client/index.d.ts",
-  "module": "./dist/client/index.js"
+  "module": "./dist/client/index.js",
+  "dependencies": {
+    "jose": "^6.2.3"
+  }
 }

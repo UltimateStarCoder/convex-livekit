@@ -1,6 +1,6 @@
 import { v } from "convex/values";
-import { RoomServiceClient } from "livekit-server-sdk";
 import { action, query } from "./_generated/server.js";
+import { roomServiceRpc, type VideoGrant } from "./lk.js";
 import { participantPermissionValidator } from "./schema.js";
 
 const participantDocValidator = v.object({
@@ -20,6 +20,14 @@ const participantDocValidator = v.object({
   lastEventAt: v.number(),
 });
 
+const credsArgs = {
+  livekitUrl: v.string(),
+  apiKey: v.string(),
+  apiSecret: v.string(),
+} as const;
+
+const ADMIN_GRANT: VideoGrant = { roomAdmin: true };
+
 export const get = query({
   args: { roomName: v.string(), identity: v.string() },
   returns: v.union(v.null(), participantDocValidator),
@@ -34,10 +42,7 @@ export const get = query({
 });
 
 export const list = query({
-  args: {
-    roomName: v.string(),
-    limit: v.optional(v.number()),
-  },
+  args: { roomName: v.string(), limit: v.optional(v.number()) },
   returns: v.array(participantDocValidator),
   handler: async (ctx, args) => {
     return await ctx.db
@@ -48,30 +53,24 @@ export const list = query({
 });
 
 export const removeParticipant = action({
-  args: {
-    livekitUrl: v.string(),
-    apiKey: v.string(),
-    apiSecret: v.string(),
-    roomName: v.string(),
-    identity: v.string(),
-  },
+  args: { ...credsArgs, roomName: v.string(), identity: v.string() },
   returns: v.null(),
   handler: async (_ctx, args) => {
-    const svc = new RoomServiceClient(
-      args.livekitUrl,
-      args.apiKey,
-      args.apiSecret,
-    );
-    await svc.removeParticipant(args.roomName, args.identity);
+    await roomServiceRpc({
+      url: args.livekitUrl,
+      apiKey: args.apiKey,
+      apiSecret: args.apiSecret,
+      method: "RemoveParticipant",
+      grant: ADMIN_GRANT,
+      body: { room: args.roomName, identity: args.identity },
+    });
     return null;
   },
 });
 
 export const mutePublishedTrack = action({
   args: {
-    livekitUrl: v.string(),
-    apiKey: v.string(),
-    apiSecret: v.string(),
+    ...credsArgs,
     roomName: v.string(),
     identity: v.string(),
     trackSid: v.string(),
@@ -79,26 +78,26 @@ export const mutePublishedTrack = action({
   },
   returns: v.null(),
   handler: async (_ctx, args) => {
-    const svc = new RoomServiceClient(
-      args.livekitUrl,
-      args.apiKey,
-      args.apiSecret,
-    );
-    await svc.mutePublishedTrack(
-      args.roomName,
-      args.identity,
-      args.trackSid,
-      args.muted,
-    );
+    await roomServiceRpc({
+      url: args.livekitUrl,
+      apiKey: args.apiKey,
+      apiSecret: args.apiSecret,
+      method: "MutePublishedTrack",
+      grant: ADMIN_GRANT,
+      body: {
+        room: args.roomName,
+        identity: args.identity,
+        track_sid: args.trackSid,
+        muted: args.muted,
+      },
+    });
     return null;
   },
 });
 
 export const updateParticipant = action({
   args: {
-    livekitUrl: v.string(),
-    apiKey: v.string(),
-    apiSecret: v.string(),
+    ...credsArgs,
     roomName: v.string(),
     identity: v.string(),
     metadata: v.optional(v.string()),
@@ -116,16 +115,29 @@ export const updateParticipant = action({
   },
   returns: v.null(),
   handler: async (_ctx, args) => {
-    const svc = new RoomServiceClient(
-      args.livekitUrl,
-      args.apiKey,
-      args.apiSecret,
-    );
-    await svc.updateParticipant(args.roomName, args.identity, {
-      metadata: args.metadata,
-      permission: args.permission,
-      name: args.name,
-      attributes: args.attributes,
+    const body: Record<string, unknown> = {
+      room: args.roomName,
+      identity: args.identity,
+    };
+    if (args.metadata !== undefined) body.metadata = args.metadata;
+    if (args.name !== undefined) body.name = args.name;
+    if (args.attributes !== undefined) body.attributes = args.attributes;
+    if (args.permission !== undefined) {
+      body.permission = {
+        can_subscribe: args.permission.canSubscribe,
+        can_publish: args.permission.canPublish,
+        can_publish_data: args.permission.canPublishData,
+        can_update_metadata: args.permission.canUpdateMetadata,
+        hidden: args.permission.hidden,
+      };
+    }
+    await roomServiceRpc({
+      url: args.livekitUrl,
+      apiKey: args.apiKey,
+      apiSecret: args.apiSecret,
+      method: "UpdateParticipant",
+      grant: ADMIN_GRANT,
+      body,
     });
     return null;
   },

@@ -1,20 +1,25 @@
+import { Auth } from "convex/server";
 import { v } from "convex/values";
 import { LiveKit } from "convex-livekit";
 import { components } from "./_generated/api.js";
-import { action, mutation, query } from "./_generated/server.js";
+import { action, query } from "./_generated/server.js";
 
 const livekit = new LiveKit(components.convexLivekit);
 
+async function requireAuth(ctx: { auth: Auth }) {
+  const identity = await ctx.auth.getUserIdentity();
+  if (!identity) {
+    throw new Error("Not authenticated");
+  }
+  return identity;
+}
+
 /**
- * Mint a join token for an end user. In a real app, derive `identity` from
- * `ctx.auth.getUserIdentity()` instead of taking it as an argument.
+ * Mint a join token. The user's LiveKit `identity` is derived from
+ * `ctx.auth.getUserIdentity()` — never accept it as a function argument.
  */
 export const joinRoom = action({
-  args: {
-    room: v.string(),
-    identity: v.string(),
-    name: v.optional(v.string()),
-  },
+  args: { room: v.string() },
   returns: v.object({
     token: v.string(),
     identity: v.string(),
@@ -22,9 +27,10 @@ export const joinRoom = action({
     url: v.string(),
   }),
   handler: async (ctx, args) => {
+    const identity = await requireAuth(ctx);
     const result = await livekit.mintToken(ctx, {
-      identity: args.identity,
-      name: args.name,
+      identity: identity.tokenIdentifier,
+      name: identity.name ?? undefined,
       grant: {
         room: args.room,
         roomJoin: true,
@@ -42,6 +48,7 @@ export const joinRoom = action({
 export const watchRoom = query({
   args: { name: v.string() },
   handler: async (ctx, args) => {
+    await requireAuth(ctx);
     const room = await livekit.getRoom(ctx, args.name);
     const participants = await livekit.listParticipants(ctx, args.name);
     return { room, participants };
@@ -50,20 +57,29 @@ export const watchRoom = query({
 
 export const listActiveRooms = query({
   args: {},
-  handler: async (ctx) => livekit.listRooms(ctx),
+  handler: async (ctx) => {
+    await requireAuth(ctx);
+    return livekit.listRooms(ctx);
+  },
 });
 
 export const listRoomEvents = query({
   args: { name: v.string(), limit: v.optional(v.number()) },
-  handler: async (ctx, args) =>
-    livekit.listEvents(ctx, { roomName: args.name, limit: args.limit }),
+  handler: async (ctx, args) => {
+    await requireAuth(ctx);
+    return livekit.listEvents(ctx, { roomName: args.name, limit: args.limit });
+  },
 });
 
-/** Server-side admin: kick a participant. */
+/**
+ * Admin: kick a participant. In a real app, gate this on a role check too
+ * (e.g. is the caller the room owner or a moderator).
+ */
 export const kickParticipant = action({
   args: { room: v.string(), identity: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireAuth(ctx);
     await livekit.removeParticipant(ctx, {
       roomName: args.room,
       identity: args.identity,
@@ -72,23 +88,13 @@ export const kickParticipant = action({
   },
 });
 
-/** Server-side admin: end the call for everyone. */
+/** Admin: end the call for everyone. Same role-check warning applies. */
 export const endRoom = action({
   args: { room: v.string() },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await requireAuth(ctx);
     await livekit.deleteRoom(ctx, args.room);
     return null;
   },
-});
-
-/**
- * Trivial mutation showing that you can mix component-backed state with
- * your own app tables — the example app schema is empty by default, so
- * this is here purely as a template hook.
- */
-export const noop = mutation({
-  args: {},
-  returns: v.null(),
-  handler: async () => null,
 });

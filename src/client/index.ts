@@ -283,11 +283,29 @@ export class LiveKit {
     args: { body: string; authHeader: string },
   ) {
     const { apiKey, apiSecret } = this.creds();
-    return await ctx.runAction(this.component.events.ingestWebhook, {
+    return await ctx.runAction(this.component.events.ingest, {
       apiKey,
       apiSecret,
       body: args.body,
       authHeader: args.authHeader,
+    });
+  }
+
+  async healthCheck(ctx: RunActionCtx) {
+    const { url, apiKey, apiSecret } = this.creds();
+    return await ctx.runAction(this.component.rooms.healthCheck, {
+      livekitUrl: url,
+      apiKey,
+      apiSecret,
+    });
+  }
+
+  async reconcileRooms(ctx: RunActionCtx) {
+    const { url, apiKey, apiSecret } = this.creds();
+    return await ctx.runAction(this.component.rooms.reconcileRooms, {
+      livekitUrl: url,
+      apiKey,
+      apiSecret,
     });
   }
 }

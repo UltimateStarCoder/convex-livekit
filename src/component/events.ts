@@ -1,12 +1,14 @@
 import { v } from "convex/values";
-import { WebhookReceiver, type WebhookEvent } from "livekit-server-sdk";
 import { internal } from "./_generated/api.js";
 import {
   type MutationCtx,
-  internalAction,
+  action,
   internalMutation,
   query,
 } from "./_generated/server.js";
+import { verifyWebhook } from "./lk.js";
+
+const PURGE_BATCH = 200;
 
 const eventDocValidator = v.object({
   _id: v.id("events"),
@@ -44,11 +46,7 @@ export const list = query({
   },
 });
 
-// Receives the raw webhook body + Authorization header, verifies the signature,
-// then delegates to handleEvent for atomic DB updates. Lives in an action
-// (not the http handler directly) so the http route can stay in the app where
-// env vars are accessible.
-export const ingestWebhook = internalAction({
+export const ingest = action({
   args: {
     apiKey: v.string(),
     apiSecret: v.string(),
@@ -59,28 +57,64 @@ export const ingestWebhook = internalAction({
     handled: v.boolean(),
     eventId: v.string(),
     event: v.string(),
+    verified: v.boolean(),
+    error: v.optional(v.string()),
   }),
   handler: async (ctx, args) => {
-    const receiver = new WebhookReceiver(args.apiKey, args.apiSecret);
-    const event: WebhookEvent = await receiver.receive(
-      args.body,
-      args.authHeader,
-    );
-
-    const handled: { handled: boolean } = await ctx.runMutation(
+    let event;
+    try {
+      event = await verifyWebhook(
+        args.apiKey,
+        args.apiSecret,
+        args.body,
+        args.authHeader,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error("[convex-livekit] webhook signature failed:", message);
+      return {
+        handled: false,
+        eventId: "",
+        event: "",
+        verified: false,
+        error: message,
+      };
+    }
+    const result: { handled: boolean } = await ctx.runMutation(
       internal.events.handleEvent,
       { payload: event as unknown as Record<string, unknown> },
     );
     return {
-      handled: handled.handled,
+      handled: result.handled,
       eventId: event.id ?? "",
       event: event.event ?? "",
+      verified: true,
     };
   },
 });
 
-// Single transactional handler for every webhook event: dedupes by eventId,
-// updates the rooms/participants projections, and appends to the events log.
+export const purge = internalMutation({
+  args: { olderThanDays: v.number() },
+  returns: v.object({ deleted: v.number(), more: v.boolean() }),
+  handler: async (ctx, args) => {
+    const cutoff = Date.now() - args.olderThanDays * 24 * 60 * 60 * 1000;
+    const batch = await ctx.db
+      .query("events")
+      .withIndex("by_createdAt", (q) => q.lt("createdAt", cutoff))
+      .take(PURGE_BATCH);
+    for (const row of batch) {
+      await ctx.db.delete("events", row._id);
+    }
+    const more = batch.length === PURGE_BATCH;
+    if (more) {
+      await ctx.scheduler.runAfter(0, internal.events.purge, {
+        olderThanDays: args.olderThanDays,
+      });
+    }
+    return { deleted: batch.length, more };
+  },
+});
+
 export const handleEvent = internalMutation({
   args: { payload: v.any() },
   returns: v.object({ handled: v.boolean() }),
@@ -131,7 +165,8 @@ export const handleEvent = internalMutation({
           if (existingRoom) {
             await ctx.db.delete("rooms", existingRoom._id);
           }
-          // Clean up any lingering participants for this room.
+          // 200-row cap per webhook keeps us under mutation transaction
+          // limits; reconcileRooms catches anything bigger.
           const lingering = await ctx.db
             .query("participants")
             .withIndex("by_room", (q) =>
@@ -164,8 +199,6 @@ export const handleEvent = internalMutation({
           }
         }
         break;
-      // track_published / track_unpublished / egress_* / ingress_* fall
-      // through to the events log without table state changes.
       default:
         break;
     }

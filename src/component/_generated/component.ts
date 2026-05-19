@@ -10,92 +10,6 @@
 
 import type { FunctionReference } from "convex/server";
 
-type VideoGrant = {
-  room?: string;
-  roomJoin?: boolean;
-  roomList?: boolean;
-  roomRecord?: boolean;
-  roomAdmin?: boolean;
-  roomCreate?: boolean;
-  ingressAdmin?: boolean;
-  canPublish?: boolean;
-  canSubscribe?: boolean;
-  canPublishData?: boolean;
-  canPublishSources?: Array<string>;
-  canUpdateOwnMetadata?: boolean;
-  hidden?: boolean;
-  recorder?: boolean;
-  agent?: boolean;
-};
-
-type ParticipantPermission = {
-  canSubscribe?: boolean;
-  canPublish?: boolean;
-  canPublishData?: boolean;
-  canPublishSources?: Array<number>;
-  canUpdateMetadata?: boolean;
-  hidden?: boolean;
-  recorder?: boolean;
-  agent?: boolean;
-};
-
-type RoomInfo = {
-  sid: string;
-  name: string;
-  emptyTimeout?: number;
-  departureTimeout?: number;
-  maxParticipants?: number;
-  creationTime?: number;
-  turnPassword?: string;
-  metadata?: string;
-  numParticipants?: number;
-  numPublishers?: number;
-  activeRecording?: boolean;
-};
-
-type RoomDoc<Name extends string | undefined> = {
-  _id: string;
-  _creationTime: number;
-  name: string;
-  sid: string;
-  info: RoomInfo;
-  startedAt: number;
-  lastEventAt: number;
-};
-
-type ParticipantDoc<Name extends string | undefined> = {
-  _id: string;
-  _creationTime: number;
-  roomName: string;
-  roomSid: string;
-  identity: string;
-  sid: string;
-  name?: string;
-  state?: number;
-  metadata?: string;
-  attributes?: Record<string, string>;
-  kind?: number;
-  permission?: ParticipantPermission;
-  joinedAt: number;
-  lastEventAt: number;
-};
-
-type EventDoc<Name extends string | undefined> = {
-  _id: string;
-  _creationTime: number;
-  eventId: string;
-  event: string;
-  createdAt: number;
-  roomName?: string;
-  roomSid?: string;
-  participantIdentity?: string;
-  participantSid?: string;
-  trackSid?: string;
-  egressId?: string;
-  ingressId?: string;
-  payload: any;
-};
-
 /**
  * A utility for referencing a Convex component's exposed API.
  *
@@ -109,75 +23,260 @@ type EventDoc<Name extends string | undefined> = {
  */
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
-    tokens: {
-      mint: FunctionReference<
+    events: {
+      ingest: FunctionReference<
+        "action",
+        "internal",
+        { apiKey: string; apiSecret: string; authHeader: string; body: string },
+        {
+          error?: string;
+          event: string;
+          eventId: string;
+          handled: boolean;
+          verified: boolean;
+        },
+        Name
+      >;
+      list: FunctionReference<
+        "query",
+        "internal",
+        { limit?: number; roomName?: string },
+        Array<{
+          _creationTime: number;
+          _id: string;
+          createdAt: number;
+          egressId?: string;
+          event: string;
+          eventId: string;
+          ingressId?: string;
+          participantIdentity?: string;
+          participantSid?: string;
+          payload: any;
+          roomName?: string;
+          roomSid?: string;
+          trackSid?: string;
+        }>,
+        Name
+      >;
+    };
+    participants: {
+      get: FunctionReference<
+        "query",
+        "internal",
+        { identity: string; roomName: string },
+        null | {
+          _creationTime: number;
+          _id: string;
+          attributes?: Record<string, string>;
+          identity: string;
+          joinedAt: number;
+          kind?: number;
+          lastEventAt: number;
+          metadata?: string;
+          name?: string;
+          permission?: {
+            agent?: boolean;
+            canPublish?: boolean;
+            canPublishData?: boolean;
+            canPublishSources?: Array<number>;
+            canSubscribe?: boolean;
+            canUpdateMetadata?: boolean;
+            hidden?: boolean;
+            recorder?: boolean;
+          };
+          roomName: string;
+          roomSid: string;
+          sid: string;
+          state?: number;
+        },
+        Name
+      >;
+      list: FunctionReference<
+        "query",
+        "internal",
+        { limit?: number; roomName: string },
+        Array<{
+          _creationTime: number;
+          _id: string;
+          attributes?: Record<string, string>;
+          identity: string;
+          joinedAt: number;
+          kind?: number;
+          lastEventAt: number;
+          metadata?: string;
+          name?: string;
+          permission?: {
+            agent?: boolean;
+            canPublish?: boolean;
+            canPublishData?: boolean;
+            canPublishSources?: Array<number>;
+            canSubscribe?: boolean;
+            canUpdateMetadata?: boolean;
+            hidden?: boolean;
+            recorder?: boolean;
+          };
+          roomName: string;
+          roomSid: string;
+          sid: string;
+          state?: number;
+        }>,
+        Name
+      >;
+      mutePublishedTrack: FunctionReference<
         "action",
         "internal",
         {
           apiKey: string;
           apiSecret: string;
           identity: string;
-          name?: string;
-          metadata?: string;
-          attributes?: Record<string, string>;
-          ttlSeconds?: number;
-          videoGrant?: VideoGrant;
-          agentDispatch?: Array<{ agentName: string; metadata?: string }>;
-          roomConfigRoomName?: string;
+          livekitUrl: string;
+          muted: boolean;
+          roomName: string;
+          trackSid: string;
         },
-        { token: string; identity: string; expiresAt: number },
+        null,
+        Name
+      >;
+      removeParticipant: FunctionReference<
+        "action",
+        "internal",
+        {
+          apiKey: string;
+          apiSecret: string;
+          identity: string;
+          livekitUrl: string;
+          roomName: string;
+        },
+        null,
+        Name
+      >;
+      updateParticipant: FunctionReference<
+        "action",
+        "internal",
+        {
+          apiKey: string;
+          apiSecret: string;
+          attributes?: Record<string, string>;
+          identity: string;
+          livekitUrl: string;
+          metadata?: string;
+          name?: string;
+          permission?: {
+            canPublish?: boolean;
+            canPublishData?: boolean;
+            canSubscribe?: boolean;
+            canUpdateMetadata?: boolean;
+            hidden?: boolean;
+          };
+          roomName: string;
+        },
+        null,
         Name
       >;
     };
     rooms: {
+      createRoom: FunctionReference<
+        "action",
+        "internal",
+        {
+          apiKey: string;
+          apiSecret: string;
+          departureTimeout?: number;
+          emptyTimeout?: number;
+          livekitUrl: string;
+          maxParticipants?: number;
+          metadata?: string;
+          name: string;
+        },
+        { name: string; sid: string },
+        Name
+      >;
+      deleteRoom: FunctionReference<
+        "action",
+        "internal",
+        { apiKey: string; apiSecret: string; livekitUrl: string; name: string },
+        null,
+        Name
+      >;
       get: FunctionReference<
         "query",
         "internal",
         { name: string },
-        RoomDoc<Name> | null,
+        null | {
+          _creationTime: number;
+          _id: string;
+          info: {
+            activeRecording?: boolean;
+            creationTime?: number;
+            departureTimeout?: number;
+            emptyTimeout?: number;
+            maxParticipants?: number;
+            metadata?: string;
+            name: string;
+            numParticipants?: number;
+            numPublishers?: number;
+            sid: string;
+            turnPassword?: string;
+          };
+          lastEventAt: number;
+          name: string;
+          sid: string;
+          startedAt: number;
+        },
+        Name
+      >;
+      healthCheck: FunctionReference<
+        "action",
+        "internal",
+        { apiKey: string; apiSecret: string; livekitUrl: string },
+        { ok: boolean; roomCount: number },
         Name
       >;
       list: FunctionReference<
         "query",
         "internal",
         { limit?: number },
-        Array<RoomDoc<Name>>,
-        Name
-      >;
-      createRoom: FunctionReference<
-        "action",
-        "internal",
-        {
-          livekitUrl: string;
-          apiKey: string;
-          apiSecret: string;
+        Array<{
+          _creationTime: number;
+          _id: string;
+          info: {
+            activeRecording?: boolean;
+            creationTime?: number;
+            departureTimeout?: number;
+            emptyTimeout?: number;
+            maxParticipants?: number;
+            metadata?: string;
+            name: string;
+            numParticipants?: number;
+            numPublishers?: number;
+            sid: string;
+            turnPassword?: string;
+          };
+          lastEventAt: number;
           name: string;
-          emptyTimeout?: number;
-          departureTimeout?: number;
-          maxParticipants?: number;
-          metadata?: string;
-        },
-        { sid: string; name: string },
+          sid: string;
+          startedAt: number;
+        }>,
         Name
       >;
-      deleteRoom: FunctionReference<
+      reconcileRooms: FunctionReference<
         "action",
         "internal",
-        { livekitUrl: string; apiKey: string; apiSecret: string; name: string },
-        null,
+        { apiKey: string; apiSecret: string; livekitUrl: string },
+        { pruned: number },
         Name
       >;
       sendData: FunctionReference<
         "action",
         "internal",
         {
-          livekitUrl: string;
           apiKey: string;
           apiSecret: string;
-          roomName: string;
           data: ArrayBuffer;
-          kind: "reliable" | "lossy";
           destinationIdentities?: Array<string>;
+          kind: "reliable" | "lossy";
+          livekitUrl: string;
+          roomName: string;
           topic?: string;
         },
         null,
@@ -187,108 +286,49 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "action",
         "internal",
         {
-          livekitUrl: string;
           apiKey: string;
           apiSecret: string;
-          roomName: string;
+          livekitUrl: string;
           metadata: string;
+          roomName: string;
         },
         null,
         Name
       >;
     };
-    participants: {
-      get: FunctionReference<
-        "query",
-        "internal",
-        { roomName: string; identity: string },
-        ParticipantDoc<Name> | null,
-        Name
-      >;
-      list: FunctionReference<
-        "query",
-        "internal",
-        { roomName: string; limit?: number },
-        Array<ParticipantDoc<Name>>,
-        Name
-      >;
-      removeParticipant: FunctionReference<
+    tokens: {
+      mint: FunctionReference<
         "action",
         "internal",
         {
-          livekitUrl: string;
+          agentDispatch?: Array<{ agentName: string; metadata?: string }>;
           apiKey: string;
           apiSecret: string;
-          roomName: string;
-          identity: string;
-        },
-        null,
-        Name
-      >;
-      mutePublishedTrack: FunctionReference<
-        "action",
-        "internal",
-        {
-          livekitUrl: string;
-          apiKey: string;
-          apiSecret: string;
-          roomName: string;
-          identity: string;
-          trackSid: string;
-          muted: boolean;
-        },
-        null,
-        Name
-      >;
-      updateParticipant: FunctionReference<
-        "action",
-        "internal",
-        {
-          livekitUrl: string;
-          apiKey: string;
-          apiSecret: string;
-          roomName: string;
+          attributes?: Record<string, string>;
           identity: string;
           metadata?: string;
           name?: string;
-          attributes?: Record<string, string>;
-          permission?: {
-            canSubscribe?: boolean;
+          roomConfigRoomName?: string;
+          ttlSeconds?: number;
+          videoGrant?: {
+            agent?: boolean;
             canPublish?: boolean;
             canPublishData?: boolean;
-            canUpdateMetadata?: boolean;
+            canPublishSources?: Array<string>;
+            canSubscribe?: boolean;
+            canUpdateOwnMetadata?: boolean;
             hidden?: boolean;
+            ingressAdmin?: boolean;
+            recorder?: boolean;
+            room?: string;
+            roomAdmin?: boolean;
+            roomCreate?: boolean;
+            roomJoin?: boolean;
+            roomList?: boolean;
+            roomRecord?: boolean;
           };
         },
-        null,
-        Name
-      >;
-    };
-    events: {
-      list: FunctionReference<
-        "query",
-        "internal",
-        { roomName?: string; limit?: number },
-        Array<EventDoc<Name>>,
-        Name
-      >;
-      ingestWebhook: FunctionReference<
-        "action",
-        "internal",
-        {
-          apiKey: string;
-          apiSecret: string;
-          body: string;
-          authHeader: string;
-        },
-        { handled: boolean; eventId: string; event: string },
-        Name
-      >;
-      handleEvent: FunctionReference<
-        "mutation",
-        "internal",
-        { payload: any },
-        { handled: boolean },
+        { expiresAt: number; identity: string; token: string },
         Name
       >;
     };

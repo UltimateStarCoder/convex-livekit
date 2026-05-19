@@ -1,14 +1,6 @@
 import { v } from "convex/values";
-import { AccessToken, TrackSource } from "livekit-server-sdk";
 import { action } from "./_generated/server.js";
-
-const SOURCE_BY_NAME: Record<string, TrackSource> = {
-  camera: TrackSource.CAMERA,
-  microphone: TrackSource.MICROPHONE,
-  screen_share: TrackSource.SCREEN_SHARE,
-  screen_share_audio: TrackSource.SCREEN_SHARE_AUDIO,
-  unknown: TrackSource.UNKNOWN,
-};
+import { signAccessToken } from "./lk.js";
 
 export const videoGrantValidator = v.object({
   room: v.optional(v.string()),
@@ -53,37 +45,25 @@ export const mint = action({
   }),
   handler: async (_ctx, args) => {
     const ttlSeconds = args.ttlSeconds ?? 6 * 60 * 60;
-
-    const at = new AccessToken(args.apiKey, args.apiSecret, {
+    const token = await signAccessToken({
+      apiKey: args.apiKey,
+      apiSecret: args.apiSecret,
       identity: args.identity,
       name: args.name,
       metadata: args.metadata,
       attributes: args.attributes,
-      ttl: ttlSeconds,
+      ttlSeconds,
+      video: args.videoGrant,
+      roomConfig:
+        args.agentDispatch && args.agentDispatch.length > 0
+          ? {
+              agents: args.agentDispatch,
+              ...(args.roomConfigRoomName
+                ? { name: args.roomConfigRoomName }
+                : {}),
+            }
+          : undefined,
     });
-
-    if (args.videoGrant) {
-      const { canPublishSources, ...rest } = args.videoGrant;
-      at.addGrant({
-        ...rest,
-        canPublishSources: canPublishSources
-          ?.map((s) => SOURCE_BY_NAME[s.toLowerCase()])
-          .filter((s): s is TrackSource => s !== undefined),
-      });
-    }
-
-    if (args.agentDispatch && args.agentDispatch.length > 0) {
-      at.roomConfig = {
-        agents: args.agentDispatch.map((d) => ({
-          agentName: d.agentName,
-          metadata: d.metadata,
-        })),
-        ...(args.roomConfigRoomName ? { name: args.roomConfigRoomName } : {}),
-      } as never;
-    }
-
-    const token = await at.toJwt();
-
     return {
       token,
       identity: args.identity,

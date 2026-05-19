@@ -92,5 +92,6 @@ export default defineSchema({
   })
     .index("by_event_id", ["eventId"])
     .index("by_room", ["roomName"])
-    .index("by_event_name", ["event"]),
+    .index("by_event_name", ["event"])
+    .index("by_createdAt", ["createdAt"]),
 });

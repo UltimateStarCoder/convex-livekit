@@ -69,13 +69,12 @@ function RoomDashboard({ roomName }: { roomName: string }) {
 
 function App() {
   const [room, setRoom] = useState("demo-room");
-  const [identity, setIdentity] = useState("alice");
   const [token, setToken] = useState<TokenResponse | null>(null);
   const join = useAction(api.example.joinRoom);
   const rooms = useQuery(api.example.listActiveRooms);
 
   const handleJoin = async () => {
-    const result = await join({ room, identity });
+    const result = await join({ room });
     setToken(result);
   };
 
@@ -93,13 +92,9 @@ function App() {
           Room name
           <input value={room} onChange={(e) => setRoom(e.target.value)} />
         </label>
-        <label>
-          Identity
-          <input
-            value={identity}
-            onChange={(e) => setIdentity(e.target.value)}
-          />
-        </label>
+        <p className="muted">
+          Identity is derived from your Convex auth session.
+        </p>
         <button onClick={handleJoin}>Mint token</button>
         {token && (
           <div className="token-block">
