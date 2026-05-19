@@ -1,58 +1,94 @@
-import { action, mutation, query } from "./_generated/server.js";
-import { components } from "./_generated/api.js";
-import { exposeApi } from "convex-livekit";
 import { v } from "convex/values";
-import { Auth } from "convex/server";
+import { LiveKit } from "convex-livekit";
+import { components } from "./_generated/api.js";
+import { action, mutation, query } from "./_generated/server.js";
 
-// Environment variables aren't available in the component,
-// so we need to pass it in as an argument to the component when necessary.
-const BASE_URL = process.env.BASE_URL ?? "https://pirate.monkeyness.com";
+const livekit = new LiveKit(components.convexLivekit);
 
-export const addComment = mutation({
-  args: { text: v.string(), targetId: v.string() },
+/**
+ * Mint a join token for an end user. In a real app, derive `identity` from
+ * `ctx.auth.getUserIdentity()` instead of taking it as an argument.
+ */
+export const joinRoom = action({
+  args: {
+    room: v.string(),
+    identity: v.string(),
+    name: v.optional(v.string()),
+  },
+  returns: v.object({
+    token: v.string(),
+    identity: v.string(),
+    expiresAt: v.number(),
+    url: v.string(),
+  }),
   handler: async (ctx, args) => {
-    return await ctx.runMutation(components.convexLivekit.lib.add, {
-      text: args.text,
-      targetId: args.targetId,
-      userId: await getAuthUserId(ctx),
+    const result = await livekit.mintToken(ctx, {
+      identity: args.identity,
+      name: args.name,
+      grant: {
+        room: args.room,
+        roomJoin: true,
+        canPublish: true,
+        canSubscribe: true,
+        canPublishData: true,
+      },
     });
+    const url = process.env.LIVEKIT_URL!;
+    return { ...result, url };
   },
 });
 
-export const listComments = query({
-  args: { targetId: v.string() },
+/** Reactive: who's in the room right now (powered by webhook ingestion). */
+export const watchRoom = query({
+  args: { name: v.string() },
   handler: async (ctx, args) => {
-    return await ctx.runQuery(components.convexLivekit.lib.list, {
-      targetId: args.targetId,
-    });
+    const room = await livekit.getRoom(ctx, args.name);
+    const participants = await livekit.listParticipants(ctx, args.name);
+    return { room, participants };
   },
 });
 
-export const translateComment = action({
-  args: { commentId: v.string() },
+export const listActiveRooms = query({
+  args: {},
+  handler: async (ctx) => livekit.listRooms(ctx),
+});
+
+export const listRoomEvents = query({
+  args: { name: v.string(), limit: v.optional(v.number()) },
+  handler: async (ctx, args) =>
+    livekit.listEvents(ctx, { roomName: args.name, limit: args.limit }),
+});
+
+/** Server-side admin: kick a participant. */
+export const kickParticipant = action({
+  args: { room: v.string(), identity: v.string() },
+  returns: v.null(),
   handler: async (ctx, args) => {
-    return await ctx.runAction(components.convexLivekit.lib.translate, {
-      baseUrl: BASE_URL,
-      commentId: args.commentId,
+    await livekit.removeParticipant(ctx, {
+      roomName: args.room,
+      identity: args.identity,
     });
+    return null;
   },
 });
 
-// Here is an alternative way to use the component's methods directly by re-exporting
-// the component's API:
-export const { list, add, translate } = exposeApi(components.convexLivekit, {
-  auth: async (ctx, operation) => {
-    const userId = await getAuthUserId(ctx);
-    if (userId === null && operation.type !== "read") {
-      throw new Error("Unauthorized");
-    }
-    return userId;
+/** Server-side admin: end the call for everyone. */
+export const endRoom = action({
+  args: { room: v.string() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await livekit.deleteRoom(ctx, args.room);
+    return null;
   },
-  baseUrl: BASE_URL,
 });
 
-// You can also register HTTP routes for the component. See http.ts for an example.
-
-async function getAuthUserId(ctx: { auth: Auth }) {
-  return (await ctx.auth.getUserIdentity())?.subject ?? "anonymous";
-}
+/**
+ * Trivial mutation showing that you can mix component-backed state with
+ * your own app tables — the example app schema is empty by default, so
+ * this is here purely as a template hook.
+ */
+export const noop = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async () => null,
+});

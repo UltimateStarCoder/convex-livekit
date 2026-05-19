@@ -8,8 +8,10 @@
  * @module
  */
 
-import type * as http from "../http.js";
-import type * as lib from "../lib.js";
+import type * as events from "../events.js";
+import type * as participants from "../participants.js";
+import type * as rooms from "../rooms.js";
+import type * as tokens from "../tokens.js";
 
 import type {
   ApiFromModules,
@@ -19,8 +21,10 @@ import type {
 import { anyApi, componentsGeneric } from "convex/server";
 
 const fullApi: ApiFromModules<{
-  http: typeof http;
-  lib: typeof lib;
+  events: typeof events;
+  participants: typeof participants;
+  rooms: typeof rooms;
+  tokens: typeof tokens;
 }> = anyApi as any;
 
 /**
