@@ -83,7 +83,7 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.2.0",
     "chokidar-cli": "3.0.0",
-    "convex": "^1.36.1",
+    "convex": "^1.39.1",
     "convex-test": "0.0.49",
     "eslint": "9.39.4",
     "eslint-plugin-react": "^7.37.5",
