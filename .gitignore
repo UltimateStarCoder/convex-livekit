@@ -9,6 +9,8 @@ dist-ssr
 explorations
 node_modules
 .eslintcache
+.vitest-cache
+coverage
 
 # npm pack output
 *.tgz

@@ -1,376 +1,113 @@
-import { httpActionGeneric } from "convex/server";
 import type {
+  FunctionArgs,
   GenericActionCtx,
   GenericDataModel,
-  GenericMutationCtx,
   GenericQueryCtx,
-  HttpRouter,
 } from "convex/server";
 import type { ComponentApi } from "../component/_generated/component.js";
 
-type RunQueryCtx =
-  | Pick<GenericQueryCtx<GenericDataModel>, "runQuery">
-  | Pick<GenericMutationCtx<GenericDataModel>, "runQuery">
-  | Pick<GenericActionCtx<GenericDataModel>, "runQuery">;
-type RunActionCtx = Pick<
-  GenericActionCtx<GenericDataModel>,
-  "runQuery" | "runMutation" | "runAction"
->;
+type RunQueryCtx = Pick<GenericQueryCtx<GenericDataModel>, "runQuery">;
+type RunActionCtx = Pick<GenericActionCtx<GenericDataModel>, "runAction">;
 
-type Credentials = {
-  url: string;
-  apiKey: string;
-  apiSecret: string;
-};
-
-export type LiveKitOptions = Partial<Credentials>;
-
-export type TokenGrant = {
-  room?: string;
-  roomJoin?: boolean;
-  roomList?: boolean;
-  roomRecord?: boolean;
-  roomAdmin?: boolean;
-  roomCreate?: boolean;
-  ingressAdmin?: boolean;
-  canPublish?: boolean;
-  canSubscribe?: boolean;
-  canPublishData?: boolean;
-  canPublishSources?: string[];
-  canUpdateOwnMetadata?: boolean;
-  hidden?: boolean;
-  recorder?: boolean;
-  agent?: boolean;
-};
-
-export type AgentDispatchSpec = {
-  agentName: string;
-  metadata?: string;
-};
-
-export type MintTokenArgs = {
-  identity: string;
-  name?: string;
-  metadata?: string;
-  attributes?: Record<string, string>;
-  ttlSeconds?: number;
+type MintArgs = FunctionArgs<ComponentApi["tokens"]["mint"]>;
+export type TokenGrant = NonNullable<MintArgs["videoGrant"]>;
+export type AgentDispatchSpec = NonNullable<MintArgs["agentDispatch"]>[number];
+export type MintTokenArgs = Omit<MintArgs, "videoGrant"> & {
   grant?: TokenGrant;
-  agentDispatch?: AgentDispatchSpec[];
-  roomConfigRoomName?: string;
 };
 
 /**
- * App-facing client for the convex-livekit component. Captures LiveKit
- * credentials (from env or explicit args) once and exposes thin helpers
- * around the component's queries and actions.
- *
- * Construct it once in your Convex module, then call the methods inside
- * your own queries, mutations, or actions.
+ * Use the configured component instance from your own authorized Convex
+ * functions. LiveKit credentials stay inside the component.
  */
 export class LiveKit {
-  private readonly component: ComponentApi;
-  private readonly options: LiveKitOptions;
+  readonly api: ComponentApi;
 
-  constructor(component: ComponentApi, options: LiveKitOptions = {}) {
-    this.component = component;
-    this.options = options;
+  constructor(component: ComponentApi) {
+    this.api = component;
   }
 
-  private creds(): Credentials {
-    const url = this.options.url ?? process.env.LIVEKIT_URL;
-    const apiKey = this.options.apiKey ?? process.env.LIVEKIT_API_KEY;
-    const apiSecret =
-      this.options.apiSecret ?? process.env.LIVEKIT_API_SECRET;
-    if (!url || !apiKey || !apiSecret) {
-      throw new Error(
-        "LiveKit credentials missing. Set LIVEKIT_URL, LIVEKIT_API_KEY, and " +
-          "LIVEKIT_API_SECRET as Convex environment variables, or pass them " +
-          "explicitly to the LiveKit constructor.",
-      );
-    }
-    return { url, apiKey, apiSecret };
+  mintToken(ctx: RunActionCtx, { grant, ...args }: MintTokenArgs) {
+    return ctx.runAction(this.api.tokens.mint, { ...args, videoGrant: grant });
   }
 
-  /** Public access to component API for advanced/typed callers. */
-  get api(): ComponentApi {
-    return this.component;
+  getRoom(ctx: RunQueryCtx, name: string) {
+    return ctx.runQuery(this.api.rooms.get, { name });
   }
 
-  // -- Token minting -------------------------------------------------------
-
-  async mintToken(ctx: RunActionCtx, args: MintTokenArgs) {
-    const { apiKey, apiSecret } = this.creds();
-    return await ctx.runAction(this.component.tokens.mint, {
-      apiKey,
-      apiSecret,
-      identity: args.identity,
-      name: args.name,
-      metadata: args.metadata,
-      attributes: args.attributes,
-      ttlSeconds: args.ttlSeconds,
-      videoGrant: args.grant,
-      agentDispatch: args.agentDispatch,
-      roomConfigRoomName: args.roomConfigRoomName,
-    });
+  listRooms(ctx: RunQueryCtx, limit?: number) {
+    return ctx.runQuery(this.api.rooms.list, { limit });
   }
 
-  // -- Reactive room state -------------------------------------------------
-
-  async getRoom(ctx: RunQueryCtx, name: string) {
-    return await ctx.runQuery(this.component.rooms.get, { name });
+  listParticipants(ctx: RunQueryCtx, roomName: string, limit?: number) {
+    return ctx.runQuery(this.api.participants.list, { roomName, limit });
   }
 
-  async listRooms(ctx: RunQueryCtx, limit?: number) {
-    return await ctx.runQuery(this.component.rooms.list, { limit });
+  getParticipant(ctx: RunQueryCtx, roomName: string, identity: string) {
+    return ctx.runQuery(this.api.participants.get, { roomName, identity });
   }
 
-  async listParticipants(ctx: RunQueryCtx, roomName: string, limit?: number) {
-    return await ctx.runQuery(this.component.participants.list, {
-      roomName,
-      limit,
-    });
-  }
-
-  async getParticipant(
+  listEvents(
     ctx: RunQueryCtx,
-    roomName: string,
-    identity: string,
+    opts: FunctionArgs<ComponentApi["events"]["list"]> = {},
   ) {
-    return await ctx.runQuery(this.component.participants.get, {
-      roomName,
-      identity,
-    });
+    return ctx.runQuery(this.api.events.list, opts);
   }
 
-  async listEvents(
-    ctx: RunQueryCtx,
-    opts: { roomName?: string; limit?: number } = {},
-  ) {
-    return await ctx.runQuery(this.component.events.list, opts);
-  }
-
-  // -- Room admin (server-side actions) ------------------------------------
-
-  async createRoom(
+  createRoom(
     ctx: RunActionCtx,
-    args: {
-      name: string;
-      emptyTimeout?: number;
-      departureTimeout?: number;
-      maxParticipants?: number;
-      metadata?: string;
-    },
+    args: FunctionArgs<ComponentApi["rooms"]["createRoom"]>,
   ) {
-    const { url, apiKey, apiSecret } = this.creds();
-    return await ctx.runAction(this.component.rooms.createRoom, {
-      livekitUrl: url,
-      apiKey,
-      apiSecret,
-      ...args,
-    });
+    return ctx.runAction(this.api.rooms.createRoom, args);
   }
 
-  async deleteRoom(ctx: RunActionCtx, name: string) {
-    const { url, apiKey, apiSecret } = this.creds();
-    await ctx.runAction(this.component.rooms.deleteRoom, {
-      livekitUrl: url,
-      apiKey,
-      apiSecret,
-      name,
-    });
+  deleteRoom(ctx: RunActionCtx, name: string) {
+    return ctx.runAction(this.api.rooms.deleteRoom, { name });
   }
 
-  async sendData(
+  sendData(
     ctx: RunActionCtx,
-    args: {
-      roomName: string;
-      data: ArrayBuffer;
-      kind: "reliable" | "lossy";
-      destinationIdentities?: string[];
-      topic?: string;
-    },
+    args: FunctionArgs<ComponentApi["rooms"]["sendData"]>,
   ) {
-    const { url, apiKey, apiSecret } = this.creds();
-    await ctx.runAction(this.component.rooms.sendData, {
-      livekitUrl: url,
-      apiKey,
-      apiSecret,
-      ...args,
-    });
+    return ctx.runAction(this.api.rooms.sendData, args);
   }
 
-  async updateRoomMetadata(
+  updateRoomMetadata(
     ctx: RunActionCtx,
-    args: { roomName: string; metadata: string },
+    args: FunctionArgs<ComponentApi["rooms"]["updateRoomMetadata"]>,
   ) {
-    const { url, apiKey, apiSecret } = this.creds();
-    await ctx.runAction(this.component.rooms.updateRoomMetadata, {
-      livekitUrl: url,
-      apiKey,
-      apiSecret,
-      ...args,
-    });
+    return ctx.runAction(this.api.rooms.updateRoomMetadata, args);
   }
 
-  // -- Participant admin ---------------------------------------------------
-
-  async removeParticipant(
+  removeParticipant(
     ctx: RunActionCtx,
-    args: { roomName: string; identity: string },
+    args: FunctionArgs<ComponentApi["participants"]["removeParticipant"]>,
   ) {
-    const { url, apiKey, apiSecret } = this.creds();
-    await ctx.runAction(this.component.participants.removeParticipant, {
-      livekitUrl: url,
-      apiKey,
-      apiSecret,
-      ...args,
-    });
+    return ctx.runAction(this.api.participants.removeParticipant, args);
   }
 
-  async mutePublishedTrack(
+  mutePublishedTrack(
     ctx: RunActionCtx,
-    args: {
-      roomName: string;
-      identity: string;
-      trackSid: string;
-      muted: boolean;
-    },
+    args: FunctionArgs<ComponentApi["participants"]["mutePublishedTrack"]>,
   ) {
-    const { url, apiKey, apiSecret } = this.creds();
-    await ctx.runAction(this.component.participants.mutePublishedTrack, {
-      livekitUrl: url,
-      apiKey,
-      apiSecret,
-      ...args,
-    });
+    return ctx.runAction(this.api.participants.mutePublishedTrack, args);
   }
 
-  async updateParticipant(
+  /** LiveKit replaces permissions as a unit. Omit permission to leave it unchanged. */
+  updateParticipant(
     ctx: RunActionCtx,
-    args: {
-      roomName: string;
-      identity: string;
-      metadata?: string;
-      name?: string;
-      attributes?: Record<string, string>;
-      permission?: {
-        canSubscribe?: boolean;
-        canPublish?: boolean;
-        canPublishData?: boolean;
-        canUpdateMetadata?: boolean;
-        hidden?: boolean;
-      };
-    },
+    args: FunctionArgs<ComponentApi["participants"]["updateParticipant"]>,
   ) {
-    const { url, apiKey, apiSecret } = this.creds();
-    await ctx.runAction(this.component.participants.updateParticipant, {
-      livekitUrl: url,
-      apiKey,
-      apiSecret,
-      ...args,
-    });
+    return ctx.runAction(this.api.participants.updateParticipant, args);
   }
 
-  // -- Webhook ingestion (called from the app's http.ts wrapper) -----------
-
-  /**
-   * Internal: verify and ingest a raw webhook request. The HTTP route is
-   * registered by `registerRoutes` below, which calls this with the raw
-   * body and Authorization header from the request.
-   */
-  async ingestWebhook(
-    ctx: RunActionCtx,
-    args: { body: string; authHeader: string },
-  ) {
-    const { apiKey, apiSecret } = this.creds();
-    return await ctx.runAction(this.component.events.ingest, {
-      apiKey,
-      apiSecret,
-      body: args.body,
-      authHeader: args.authHeader,
-    });
+  healthCheck(ctx: RunActionCtx) {
+    return ctx.runAction(this.api.rooms.healthCheck, {});
   }
 
-  async healthCheck(ctx: RunActionCtx) {
-    const { url, apiKey, apiSecret } = this.creds();
-    return await ctx.runAction(this.component.rooms.healthCheck, {
-      livekitUrl: url,
-      apiKey,
-      apiSecret,
-    });
+  reconcileRooms(ctx: RunActionCtx) {
+    return ctx.runAction(this.api.rooms.reconcileRooms, {});
   }
-
-  async reconcileRooms(ctx: RunActionCtx) {
-    const { url, apiKey, apiSecret } = this.creds();
-    return await ctx.runAction(this.component.rooms.reconcileRooms, {
-      livekitUrl: url,
-      apiKey,
-      apiSecret,
-    });
-  }
-}
-
-/**
- * Register the LiveKit webhook receiver on your app's http router. Mount this
- * from `convex/http.ts`. The route verifies LiveKit's signed Authorization
- * header before persisting the event into Convex.
- *
- * @example
- * ```ts
- * // convex/http.ts
- * import { httpRouter } from "convex/server";
- * import { registerRoutes } from "convex-livekit";
- * import { components } from "./_generated/api";
- *
- * const http = httpRouter();
- * registerRoutes(http, components.convexLivekit, { path: "/livekit/webhook" });
- * export default http;
- * ```
- */
-export function registerRoutes(
-  http: HttpRouter,
-  component: ComponentApi,
-  options: {
-    path?: string;
-    url?: string;
-    apiKey?: string;
-    apiSecret?: string;
-  } = {},
-) {
-  const path = options.path ?? "/livekit/webhook";
-  const client = new LiveKit(component, {
-    url: options.url,
-    apiKey: options.apiKey,
-    apiSecret: options.apiSecret,
-  });
-
-  http.route({
-    path,
-    method: "POST",
-    handler: httpActionGeneric(async (ctx, request) => {
-      const authHeader = request.headers.get("Authorization") ?? "";
-      if (!authHeader) {
-        return new Response(
-          JSON.stringify({ error: "missing Authorization header" }),
-          { status: 401, headers: { "Content-Type": "application/json" } },
-        );
-      }
-      const body = await request.text();
-      try {
-        const result = await client.ingestWebhook(ctx, { body, authHeader });
-        return new Response(JSON.stringify(result), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        return new Response(
-          JSON.stringify({ error: "webhook verification failed", message }),
-          { status: 401, headers: { "Content-Type": "application/json" } },
-        );
-      }
-    }),
-  });
 }
 
 export type { ComponentApi };

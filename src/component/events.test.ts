@@ -1,19 +1,20 @@
 /// <reference types="vite/client" />
 
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { initConvexTest } from "./setup.test.js";
 import { api, internal } from "./_generated/api.js";
+import { normalizeEvent } from "./events.js";
 
-function makeEvent(
-  event: string,
-  overrides: Record<string, unknown> = {},
-): Record<string, unknown> {
-  return {
-    id: overrides.id ?? `evt-${Math.random().toString(36).slice(2)}`,
+let eventSequence = 0;
+function makeEvent(event: string, overrides: Record<string, unknown> = {}) {
+  const payload = normalizeEvent({
+    id: `evt-${++eventSequence}`,
     event,
     createdAt: Math.floor(Date.now() / 1000),
     ...overrides,
-  };
+  });
+  if (!payload) throw new Error(`Invalid fixture: ${event}`);
+  return payload;
 }
 
 describe("events.handleEvent — projection", () => {
@@ -112,5 +113,225 @@ describe("events.handleEvent — projection", () => {
     const events = await t.query(api.events.list, { roomName: "tracky" });
     expect(events).toHaveLength(1);
     expect(events[0].trackSid).toBe("TR_1");
+  });
+});
+
+describe("webhook normalization and retention", () => {
+  test("projects protobuf timestamps and enums without persisting credentials or invalid attribute keys", async () => {
+    const t = initConvexTest();
+    const payload = makeEvent("participant_joined", {
+      createdAt: "1700000001",
+      room: {
+        name: "demo",
+        sid: "RM_1",
+        creationTime: "1700000000",
+        turnPassword: "private",
+      },
+      participant: {
+        sid: "PA_1",
+        identity: "alice",
+        state: "ACTIVE",
+        kind: "AGENT",
+        joinedAtMs: "1700000000123",
+        attributes: { team: "blue", _invalid: "x", $invalid: "x", "🎤": "x" },
+        permission: { canPublishSources: ["CAMERA", 2] },
+      },
+    });
+    expect(payload.room?.info).not.toHaveProperty("turnPassword");
+    await t.mutation(internal.events.handleEvent, { payload });
+    expect(await t.query(api.rooms.get, { name: "demo" })).toMatchObject({
+      startedAt: 1700000000000,
+      lastEventAt: 1700000001000,
+    });
+    expect(
+      await t.query(api.participants.get, {
+        roomName: "demo",
+        identity: "alice",
+      }),
+    ).toMatchObject({
+      joinedAt: 1700000000123,
+      state: "ACTIVE",
+      kind: "AGENT",
+      permission: { canPublishSources: ["CAMERA", 2] },
+    });
+    expect(payload.participant?.attributes).toEqual({ team: "blue" });
+    const [event] = await t.query(api.events.list, {});
+    expect(event.createdAt).toBe(1700000001000);
+    expect(event).not.toHaveProperty("payload");
+    expect(event).not.toHaveProperty("participant");
+  });
+
+  test("scopes ingress and egress to their room and only keeps identifiers", async () => {
+    const t = initConvexTest();
+    await t.mutation(internal.events.handleEvent, {
+      payload: makeEvent("ingress_started", {
+        ingressInfo: {
+          ingressId: "IN_1",
+          roomName: "demo",
+          streamKey: "private",
+        },
+      }),
+    });
+    await t.mutation(internal.events.handleEvent, {
+      payload: makeEvent("egress_ended", {
+        egressInfo: {
+          egressId: "EG_1",
+          roomName: "demo",
+          roomId: "RM_1",
+          url: "private",
+        },
+      }),
+    });
+    const events = await t.query(api.events.list, { roomName: "demo" });
+    expect(events).toMatchObject([
+      { egressId: "EG_1", roomSid: "RM_1" },
+      { ingressId: "IN_1" },
+    ]);
+    expect(JSON.stringify(events)).not.toContain("private");
+  });
+
+  test("orders by event time and keeps recent events at the hourly purge", async () => {
+    const t = initConvexTest();
+    const now = Math.floor(Date.now() / 1000);
+    for (const createdAt of [now, now - 8 * 86400, String(now - 3600)]) {
+      await t.mutation(internal.events.handleEvent, {
+        payload: makeEvent("track_published", { createdAt }),
+      });
+    }
+    const result = await t.mutation(internal.events.purge, {
+      olderThanDays: 7,
+    });
+    expect(result).toEqual({ deleted: 1, more: false });
+    const events = await t.query(api.events.list, {});
+    expect(events.map((event) => event.createdAt)).toEqual([
+      now * 1000,
+      (now - 3600) * 1000,
+    ]);
+  });
+
+  test("rejects malformed envelopes and ambiguous lifecycle events", () => {
+    expect(normalizeEvent(null)).toBeNull();
+    expect(
+      normalizeEvent({ id: "id", event: "other", createdAt: "bad" }),
+    ).toBeNull();
+    expect(
+      normalizeEvent({
+        id: "id",
+        event: "room_finished",
+        createdAt: "123",
+        room: { name: "demo" },
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("session-aware cleanup", () => {
+  test("delayed leaves, aborts and room finishes cannot remove rejoined participants", async () => {
+    const t = initConvexTest();
+    const room = { name: "demo", sid: "RM_2" };
+    const old = { identity: "alice", sid: "PA_1" };
+    const current = { identity: "alice", sid: "PA_2" };
+    for (const participant of [old, current]) {
+      await t.mutation(internal.events.handleEvent, {
+        payload: makeEvent("participant_joined", { room, participant }),
+      });
+    }
+    for (const event of [
+      "participant_left",
+      "participant_connection_aborted",
+    ]) {
+      await t.mutation(internal.events.handleEvent, {
+        payload: makeEvent(event, { room, participant: old }),
+      });
+    }
+    await t.mutation(internal.events.handleEvent, {
+      payload: makeEvent("room_finished", { room: { ...room, sid: "RM_1" } }),
+    });
+    expect(await t.query(api.rooms.get, { name: room.name })).toMatchObject(
+      room,
+    );
+    expect(
+      await t.query(api.participants.list, { roomName: room.name }),
+    ).toMatchObject([current]);
+  });
+
+  test.each(["participant_left", "participant_connection_aborted"])(
+    "late starts and joins after %s do not revive closed sessions",
+    async (terminalEvent) => {
+      const t = initConvexTest();
+      const room = { name: "demo", sid: "RM_1" };
+      const participant = { identity: "alice", sid: "PA_1" };
+      for (const event of [
+        "participant_joined",
+        terminalEvent,
+        "participant_joined",
+      ]) {
+        await t.mutation(internal.events.handleEvent, {
+          payload: makeEvent(event, { room, participant }),
+        });
+      }
+      expect(
+        await t.query(api.participants.list, { roomName: room.name }),
+      ).toEqual([]);
+      for (const event of [
+        "room_finished",
+        "room_started",
+        "participant_joined",
+      ]) {
+        await t.mutation(internal.events.handleEvent, {
+          payload: makeEvent(event, {
+            room,
+            participant: { ...participant, sid: "PA_2" },
+          }),
+        });
+      }
+      expect(await t.query(api.rooms.get, { name: room.name })).toBeNull();
+      expect(
+        await t.query(api.events.list, { roomName: room.name }),
+      ).toHaveLength(6);
+    },
+  );
+
+  test("cleans all batches even if a room name is reused before cleanup runs", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = initConvexTest();
+      const room = { name: "demo", sid: "RM_1" };
+      const participant = { identity: "alice", sid: "PA_1" };
+      await t.mutation(internal.events.handleEvent, {
+        payload: makeEvent("room_started", { room }),
+      });
+      await t.run(async (ctx) => {
+        for (let i = 0; i < 205; ++i) {
+          await ctx.db.insert("participants", {
+            roomName: room.name,
+            roomSid: room.sid,
+            sid: `PA_old_${i}`,
+            identity: `user${i}`,
+            joinedAt: Date.now(),
+            lastEventAt: Date.now(),
+          });
+        }
+      });
+      await t.mutation(internal.events.handleEvent, {
+        payload: makeEvent("room_finished", { room }),
+      });
+      await t.mutation(internal.events.handleEvent, {
+        payload: makeEvent("participant_joined", {
+          room: { ...room, sid: "RM_2" },
+          participant,
+        }),
+      });
+      expect(
+        await t.query(api.participants.list, { roomName: room.name }),
+      ).toMatchObject([participant]);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      const remaining = await t.run((ctx) =>
+        ctx.db.query("participants").take(2),
+      );
+      expect(remaining).toMatchObject([{ ...participant, roomSid: "RM_2" }]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

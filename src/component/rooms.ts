@@ -1,40 +1,33 @@
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import {
   action,
   internalMutation,
+  internalQuery,
   query,
+  type QueryCtx,
 } from "./_generated/server.js";
-import { roomServiceRpc, type VideoGrant } from "./lk.js";
-import { roomInfoValidator } from "./schema.js";
+import { listLimit } from "./limits.js";
+import { encodeBase64, roomServiceRpc } from "./lk.js";
+import { roomFields } from "./schema.js";
 
 const roomDocValidator = v.object({
   _id: v.id("rooms"),
   _creationTime: v.number(),
-  name: v.string(),
-  sid: v.string(),
-  info: roomInfoValidator,
-  startedAt: v.number(),
-  lastEventAt: v.number(),
+  ...roomFields,
 });
 
-const credsArgs = {
-  livekitUrl: v.string(),
-  apiKey: v.string(),
-  apiSecret: v.string(),
-} as const;
-
-const ADMIN_GRANT: VideoGrant = { roomAdmin: true, roomCreate: true };
+export async function getRoomByName(ctx: QueryCtx, name: string) {
+  return await ctx.db
+    .query("rooms")
+    .withIndex("by_name", (q) => q.eq("name", name))
+    .unique();
+}
 
 export const get = query({
   args: { name: v.string() },
   returns: v.union(v.null(), roomDocValidator),
-  handler: async (ctx, args) => {
-    return await ctx.db
-      .query("rooms")
-      .withIndex("by_name", (q) => q.eq("name", args.name))
-      .unique();
-  },
+  handler: (ctx, args) => getRoomByName(ctx, args.name),
 });
 
 export const list = query({
@@ -44,13 +37,12 @@ export const list = query({
     return await ctx.db
       .query("rooms")
       .order("desc")
-      .take(args.limit ?? 100);
+      .take(listLimit(args.limit, 100));
   },
 });
 
 export const createRoom = action({
   args: {
-    ...credsArgs,
     name: v.string(),
     emptyTimeout: v.optional(v.number()),
     departureTimeout: v.optional(v.number()),
@@ -60,42 +52,24 @@ export const createRoom = action({
   returns: v.object({ sid: v.string(), name: v.string() }),
   handler: async (_ctx, args) => {
     const room = await roomServiceRpc<{ sid: string; name: string }>({
-      url: args.livekitUrl,
-      apiKey: args.apiKey,
-      apiSecret: args.apiSecret,
       method: "CreateRoom",
-      grant: ADMIN_GRANT,
-      body: {
-        name: args.name,
-        empty_timeout: args.emptyTimeout,
-        departure_timeout: args.departureTimeout,
-        max_participants: args.maxParticipants,
-        metadata: args.metadata,
-      },
+      body: args,
     });
     return { sid: room.sid, name: room.name };
   },
 });
 
 export const deleteRoom = action({
-  args: { ...credsArgs, name: v.string() },
+  args: { name: v.string() },
   returns: v.null(),
   handler: async (_ctx, args) => {
-    await roomServiceRpc({
-      url: args.livekitUrl,
-      apiKey: args.apiKey,
-      apiSecret: args.apiSecret,
-      method: "DeleteRoom",
-      grant: ADMIN_GRANT,
-      body: { room: args.name },
-    });
+    await roomServiceRpc({ method: "DeleteRoom", body: { room: args.name } });
     return null;
   },
 });
 
 export const sendData = action({
   args: {
-    ...credsArgs,
     roomName: v.string(),
     data: v.bytes(),
     kind: v.union(v.literal("reliable"), v.literal("lossy")),
@@ -104,22 +78,15 @@ export const sendData = action({
   },
   returns: v.null(),
   handler: async (_ctx, args) => {
-    const bytes = new Uint8Array(args.data);
-    let b64 = "";
-    for (let i = 0; i < bytes.length; i++)
-      b64 += String.fromCharCode(bytes[i]);
     await roomServiceRpc({
-      url: args.livekitUrl,
-      apiKey: args.apiKey,
-      apiSecret: args.apiSecret,
       method: "SendData",
-      grant: ADMIN_GRANT,
       body: {
         room: args.roomName,
-        data: btoa(b64),
+        data: encodeBase64(new Uint8Array(args.data)),
         kind: args.kind === "reliable" ? 0 : 1,
-        destination_identities: args.destinationIdentities,
+        destinationIdentities: args.destinationIdentities,
         topic: args.topic,
+        nonce: encodeBase64(crypto.getRandomValues(new Uint8Array(16))),
       },
     });
     return null;
@@ -127,76 +94,128 @@ export const sendData = action({
 });
 
 export const updateRoomMetadata = action({
-  args: { ...credsArgs, roomName: v.string(), metadata: v.string() },
+  args: { roomName: v.string(), metadata: v.string() },
   returns: v.null(),
   handler: async (_ctx, args) => {
     await roomServiceRpc({
-      url: args.livekitUrl,
-      apiKey: args.apiKey,
-      apiSecret: args.apiSecret,
       method: "UpdateRoomMetadata",
-      grant: ADMIN_GRANT,
       body: { room: args.roomName, metadata: args.metadata },
     });
     return null;
   },
 });
 
+async function listLiveRoomSids(names?: string[]) {
+  const result = await roomServiceRpc<{ rooms?: { sid: string }[] }>({
+    method: "ListRooms",
+    body: { names },
+  });
+  // Protobuf JSON may omit an empty repeated field. Reject malformed results
+  // before using the response to remove anything from the local projection.
+  if (
+    result &&
+    typeof result === "object" &&
+    !Array.isArray(result) &&
+    !Object.keys(result).length
+  ) {
+    return new Set<string>();
+  }
+  const rooms = result?.rooms;
+  if (
+    !Array.isArray(rooms) ||
+    rooms.some((room) => typeof room?.sid !== "string" || !room.sid)
+  ) {
+    throw new Error("Invalid LiveKit ListRooms response");
+  }
+  return new Set(rooms.map((room) => room.sid));
+}
+
 export const healthCheck = action({
-  args: { ...credsArgs },
+  args: {},
   returns: v.object({ ok: v.boolean(), roomCount: v.number() }),
-  handler: async (_ctx, args) => {
-    const res = await roomServiceRpc<{ rooms?: Array<unknown> }>({
-      url: args.livekitUrl,
-      apiKey: args.apiKey,
-      apiSecret: args.apiSecret,
-      method: "ListRooms",
-      grant: ADMIN_GRANT,
-      body: {},
-    });
-    return { ok: true, roomCount: res.rooms?.length ?? 0 };
+  handler: async () => {
+    const liveSids = await listLiveRoomSids();
+    return { ok: true, roomCount: liveSids.size };
+  },
+});
+
+const RECONCILE_BATCH = 50;
+const roomSession = v.object({
+  _id: v.id("rooms"),
+  name: v.string(),
+  sid: v.string(),
+  lastEventId: v.string(),
+});
+
+export const roomSessions = internalQuery({
+  args: { after: v.string() },
+  returns: v.array(roomSession),
+  handler: async (ctx, { after }) => {
+    const rooms = await ctx.db
+      .query("rooms")
+      .withIndex("by_name", (q) => q.gt("name", after))
+      .take(RECONCILE_BATCH);
+    return rooms.map(({ _id, name, sid, lastEventId }) => ({
+      _id,
+      name,
+      sid,
+      lastEventId,
+    }));
   },
 });
 
 export const reconcileRooms = action({
-  args: { ...credsArgs },
+  args: {},
   returns: v.object({ pruned: v.number() }),
-  handler: async (ctx, args) => {
-    const res = await roomServiceRpc<{ rooms?: Array<{ sid: string }> }>({
-      url: args.livekitUrl,
-      apiKey: args.apiKey,
-      apiSecret: args.apiSecret,
-      method: "ListRooms",
-      grant: ADMIN_GRANT,
-      body: {},
-    });
-    const liveSids = (res.rooms ?? []).map((r) => r.sid);
-    const pruned: number = await ctx.runMutation(internal.rooms.pruneRooms, {
-      liveSids,
-    });
+  handler: async (ctx) => {
+    let after = "";
+    let pruned = 0;
+    while (true) {
+      const sessions: Infer<typeof roomSession>[] = await ctx.runQuery(
+        internal.rooms.roomSessions,
+        { after },
+      );
+      if (!sessions.length) break;
+      const liveSids = await listLiveRoomSids(
+        sessions.map((room) => room.name),
+      );
+      const stale = sessions.filter((room) => !liveSids.has(room.sid));
+      if (stale.length) {
+        const removed: number = await ctx.runMutation(
+          internal.rooms.pruneRooms,
+          {
+            stale,
+          },
+        );
+        pruned += removed;
+      }
+      if (sessions.length < RECONCILE_BATCH) break;
+      after = sessions[sessions.length - 1].name;
+    }
     return { pruned };
   },
 });
 
 export const pruneRooms = internalMutation({
-  args: { liveSids: v.array(v.string()) },
+  args: { stale: v.array(roomSession) },
   returns: v.number(),
-  handler: async (ctx, args) => {
-    const liveSids = new Set(args.liveSids);
-    const dbRooms = await ctx.db.query("rooms").take(500);
+  handler: async (ctx, { stale }) => {
     let pruned = 0;
-    for (const r of dbRooms) {
-      if (!liveSids.has(r.sid)) {
-        await ctx.db.delete("rooms", r._id);
-        const lingering = await ctx.db
-          .query("participants")
-          .withIndex("by_room", (q) => q.eq("roomName", r.name))
-          .take(200);
-        for (const p of lingering) {
-          await ctx.db.delete("participants", p._id);
-        }
-        pruned += 1;
+    for (const session of stale) {
+      const room = await ctx.db.get("rooms", session._id);
+      // A webhook may have updated or replaced this session during ListRooms.
+      if (
+        room?.sid !== session.sid ||
+        room.lastEventId !== session.lastEventId
+      ) {
+        continue;
       }
+      await ctx.db.delete("rooms", room._id);
+      await ctx.scheduler.runAfter(0, internal.events.clearParticipantsBatch, {
+        roomName: room.name,
+        roomSid: room.sid,
+      });
+      pruned += 1;
     }
     return pruned;
   },

@@ -1,137 +1,152 @@
-import "./App.css";
-import { useAction, useQuery } from "convex/react";
+import { SignInButton, UserButton } from "@clerk/react";
+import {
+  Authenticated,
+  AuthLoading,
+  Unauthenticated,
+  useAction,
+  useQuery,
+} from "convex/react";
+import type { FunctionReturnType } from "convex/server";
 import { useState } from "react";
 import { api } from "../convex/_generated/api";
+import "./App.css";
 
-type TokenResponse = {
-  token: string;
-  identity: string;
-  expiresAt: number;
-  url: string;
-};
-
-function RoomDashboard({ roomName }: { roomName: string }) {
-  const state = useQuery(api.example.watchRoom, { name: roomName });
-  const events = useQuery(api.example.listRoomEvents, {
-    name: roomName,
-    limit: 20,
-  });
+function RoomDashboard() {
+  const state = useQuery(api.example.watchRoom);
+  const events = useQuery(api.example.listRoomEvents);
+  const join = useAction(api.example.joinRoom);
   const kick = useAction(api.example.kickParticipant);
   const end = useAction(api.example.endRoom);
+  const [token, setToken] =
+    useState<FunctionReturnType<typeof api.example.joinRoom>>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
 
+  async function run(action: () => Promise<unknown>) {
+    setBusy(true);
+    setError(false);
+    try {
+      await action();
+    } catch {
+      setError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!state) return <p>Loading room…</p>;
   return (
-    <div className="panel">
-      <h3>Room: {roomName}</h3>
-      <div className="meta">
-        {state === undefined
-          ? "Loading…"
-          : state.room
-            ? `${state.room.info.numParticipants ?? 0} participants · sid ${state.room.sid}`
-            : "No active room with this name yet. Join from a LiveKit client to populate."}
-      </div>
-
-      <h4>Participants ({state?.participants.length ?? 0})</h4>
-      <ul>
-        {(state?.participants ?? []).map((p) => (
-          <li key={p._id}>
-            <strong>{p.identity}</strong>
-            {p.name ? ` (${p.name})` : null} · joined{" "}
-            {new Date(p.joinedAt).toLocaleTimeString()}
-            <button
-              className="danger"
-              onClick={() => kick({ room: roomName, identity: p.identity })}
-            >
-              Remove
-            </button>
-          </li>
-        ))}
-        {state?.participants.length === 0 && <li className="muted">(empty)</li>}
-      </ul>
-
-      <h4>Recent events</h4>
-      <ul className="event-log">
-        {(events ?? []).map((e) => (
-          <li key={e._id}>
-            <code>{e.event}</code>
-            {e.participantIdentity ? ` · ${e.participantIdentity}` : null}
-            {e.trackSid ? ` · track ${e.trackSid}` : null}
-          </li>
-        ))}
-        {events?.length === 0 && <li className="muted">(no events yet)</li>}
-      </ul>
-
-      <button className="danger" onClick={() => end({ room: roomName })}>
-        End room
-      </button>
-    </div>
-  );
-}
-
-function App() {
-  const [room, setRoom] = useState("demo-room");
-  const [token, setToken] = useState<TokenResponse | null>(null);
-  const join = useAction(api.example.joinRoom);
-  const rooms = useQuery(api.example.listActiveRooms);
-
-  const handleJoin = async () => {
-    const result = await join({ room });
-    setToken(result);
-  };
-
-  return (
-    <div className="container">
-      <h1>convex-livekit demo</h1>
-      <p className="muted">
-        Mint a join token from Convex, then watch reactive room state populate
-        as LiveKit webhooks fire.
-      </p>
-
-      <div className="panel">
-        <h3>Join a room</h3>
-        <label>
-          Room name
-          <input value={room} onChange={(e) => setRoom(e.target.value)} />
-        </label>
-        <p className="muted">
-          Identity is derived from your Convex auth session.
+    <>
+      <section>
+        <h2>{state.roomName}</h2>
+        <p>
+          Mint a ten-minute token, then use it with a LiveKit client to join the
+          room. Keep the token private.
         </p>
-        <button onClick={handleJoin}>Mint token</button>
+        <button
+          disabled={busy}
+          onClick={() => run(async () => setToken(await join({})))}
+        >
+          Mint token
+        </button>
         {token && (
           <div className="token-block">
-            <div>
-              Connect URL: <code>{token.url}</code>
-            </div>
-            <div>
-              Token: <code className="break">{token.token}</code>
-            </div>
-            <div className="muted">
-              Use these with a LiveKit client (e.g. @livekit/components-react)
-              to actually join the room.
-            </div>
+            <p>
+              Connect URL <code>{token.url}</code>
+            </p>
+            <p>
+              Your identity <code>{token.identity}</code>
+            </p>
+            <details>
+              <summary>Show token</summary>
+              <code>{token.token}</code>
+            </details>
           </div>
         )}
-      </div>
+        {error && (
+          <p role="alert">
+            The request failed. Check the Convex logs and try again.
+          </p>
+        )}
+      </section>
 
-      <RoomDashboard roomName={room} />
-
-      <div className="panel">
-        <h3>All active rooms ({rooms?.length ?? 0})</h3>
+      <section>
+        <h2>Participants</h2>
+        {!state.active && <p>Waiting for a room webhook from LiveKit.</p>}
+        {state.active && !state.participants.length && (
+          <p>No one has joined yet.</p>
+        )}
         <ul>
-          {(rooms ?? []).map((r) => (
-            <li key={r._id}>
-              <strong>{r.name}</strong> · {r.info.numParticipants ?? 0}{" "}
-              participants
+          {state.participants.map(({ sid, name, joinedAt, identity }) => (
+            <li key={sid}>
+              <span>
+                {name || sid} · joined {new Date(joinedAt).toLocaleTimeString()}
+              </span>
+              {state.isAdmin && identity && (
+                <button
+                  className="danger"
+                  disabled={busy}
+                  onClick={() => run(() => kick({ identity }))}
+                >
+                  Remove
+                </button>
+              )}
             </li>
           ))}
-          {rooms?.length === 0 && (
-            <li className="muted">
-              (no active rooms — webhooks haven't reported any yet)
-            </li>
-          )}
         </ul>
-      </div>
-    </div>
+        {state.isAdmin && state.active && (
+          <button
+            className="danger"
+            disabled={busy}
+            onClick={() => {
+              if (window.confirm("End the room for everyone?"))
+                void run(() => end({}));
+            }}
+          >
+            End room
+          </button>
+        )}
+      </section>
+
+      <section>
+        <h2>Recent events</h2>
+        {!events && <p>Loading events…</p>}
+        {events?.length === 0 && <p>No webhooks yet.</p>}
+        <ul>
+          {events?.map(({ eventId, event, createdAt }) => (
+            <li key={eventId}>
+              <code>{event}</code>
+              <span>{new Date(createdAt).toLocaleString()}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </>
   );
 }
 
-export default App;
+export default function App() {
+  return (
+    <main>
+      <header>
+        <h1>LiveKit demo</h1>
+        <Authenticated>
+          <UserButton />
+        </Authenticated>
+      </header>
+      <AuthLoading>
+        <p>Checking your session…</p>
+      </AuthLoading>
+      <Unauthenticated>
+        <p>
+          Sign in to join the shared demo room and follow its activity in
+          Convex.
+        </p>
+        <SignInButton mode="modal" />
+      </Unauthenticated>
+      <Authenticated>
+        <RoomDashboard />
+      </Authenticated>
+    </main>
+  );
+}

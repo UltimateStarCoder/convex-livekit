@@ -10,10 +10,7 @@ import type { FunctionReference } from "convex/server";
  * Returns `{ room, participants }` (each `undefined` while loading); both
  * update reactively as LiveKit webhooks fire.
  */
-export function useLiveKitRoom<
-  Room,
-  Participant,
->(
+export function useLiveKitRoom<Room, Participant>(
   getRoomQuery: FunctionReference<"query", "public", { name: string }, Room>,
   listParticipantsQuery: FunctionReference<
     "query",

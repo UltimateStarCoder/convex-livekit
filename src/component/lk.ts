@@ -1,38 +1,56 @@
+import { type Infer, v } from "convex/values";
 import { SignJWT, jwtVerify } from "jose";
+import { env } from "./_generated/server.js";
 
-const TOKEN_TYPE = "JWT";
 const ALG = "HS256";
-const ISSUER_LEEWAY_SECONDS = 60;
+const CLOCK_TOLERANCE_SECONDS = 10;
 
-export type VideoGrant = {
-  room?: string;
-  roomJoin?: boolean;
-  roomList?: boolean;
-  roomRecord?: boolean;
-  roomAdmin?: boolean;
-  roomCreate?: boolean;
-  ingressAdmin?: boolean;
-  canPublish?: boolean;
-  canSubscribe?: boolean;
-  canPublishData?: boolean;
-  canPublishSources?: string[];
-  canUpdateOwnMetadata?: boolean;
-  hidden?: boolean;
-  recorder?: boolean;
-  agent?: boolean;
-};
+export const videoGrantValidator = v.object({
+  room: v.optional(v.string()),
+  roomJoin: v.optional(v.boolean()),
+  roomList: v.optional(v.boolean()),
+  roomRecord: v.optional(v.boolean()),
+  roomAdmin: v.optional(v.boolean()),
+  roomCreate: v.optional(v.boolean()),
+  ingressAdmin: v.optional(v.boolean()),
+  canPublish: v.optional(v.boolean()),
+  canSubscribe: v.optional(v.boolean()),
+  canPublishData: v.optional(v.boolean()),
+  canPublishSources: v.optional(
+    v.array(
+      v.union(
+        v.literal("camera"),
+        v.literal("microphone"),
+        v.literal("screen_share"),
+        v.literal("screen_share_audio"),
+      ),
+    ),
+  ),
+  canUpdateOwnMetadata: v.optional(v.boolean()),
+  canSubscribeMetrics: v.optional(v.boolean()),
+  canManageAgentSession: v.optional(v.boolean()),
+  destinationRoom: v.optional(v.string()),
+  hidden: v.optional(v.boolean()),
+  recorder: v.optional(v.boolean()),
+  agent: v.optional(v.boolean()),
+});
 
-export type AccessTokenInput = {
-  apiKey: string;
-  apiSecret: string;
-  identity: string;
+export type VideoGrant = Infer<typeof videoGrantValidator>;
+
+export const agentDispatchValidator = v.object({
+  agentName: v.string(),
+  metadata: v.optional(v.string()),
+});
+
+type AccessTokenInput = {
+  identity?: string;
   name?: string;
   metadata?: string;
   attributes?: Record<string, string>;
   ttlSeconds: number;
   video?: VideoGrant;
   roomConfig?: {
-    agents?: { agentName: string; metadata?: string }[];
+    agents?: Infer<typeof agentDispatchValidator>[];
     name?: string;
   };
 };
@@ -41,113 +59,111 @@ function secretKey(apiSecret: string): Uint8Array {
   return new TextEncoder().encode(apiSecret);
 }
 
-export async function signAccessToken(input: AccessTokenInput): Promise<string> {
-  const claims: Record<string, unknown> = {
-    name: input.name,
-    metadata: input.metadata,
-    attributes: input.attributes,
-    video: input.video,
-    roomConfig: input.roomConfig,
-  };
-  for (const k of Object.keys(claims)) {
-    if (claims[k] === undefined) delete claims[k];
+export async function signAccessToken(input: AccessTokenInput) {
+  const {
+    identity,
+    ttlSeconds,
+    video,
+    name,
+    metadata,
+    attributes,
+    roomConfig,
+  } = input;
+  if ((video?.roomJoin || video?.roomAdmin) && !video.room?.trim()) {
+    throw new Error("A room is required for roomJoin or roomAdmin");
+  }
+  const issuedAt = Math.floor(Date.now() / 1000);
+  const expiresAt = issuedAt + ttlSeconds;
+  if (
+    !Number.isSafeInteger(ttlSeconds) ||
+    ttlSeconds <= 0 ||
+    !Number.isSafeInteger(expiresAt)
+  ) {
+    throw new Error("ttlSeconds must be a positive integer");
   }
 
-  return await new SignJWT(claims)
-    .setProtectedHeader({ alg: ALG, typ: TOKEN_TYPE })
-    .setIssuer(input.apiKey)
-    .setSubject(input.identity)
-    .setJti(input.identity)
-    .setIssuedAt()
-    .setNotBefore("0s")
-    .setExpirationTime(`${input.ttlSeconds}s`)
-    .sign(secretKey(input.apiSecret));
+  const jwt = new SignJWT({ name, metadata, attributes, video, roomConfig })
+    .setProtectedHeader({ alg: ALG, typ: "JWT" })
+    .setIssuer(env.LIVEKIT_API_KEY)
+    .setIssuedAt(issuedAt)
+    .setNotBefore(issuedAt)
+    .setExpirationTime(expiresAt);
+  if (identity !== undefined) jwt.setSubject(identity);
+  const token = await jwt.sign(secretKey(env.LIVEKIT_API_SECRET));
+  return { token, expiresAt };
 }
 
-export type WebhookPayload = {
-  id?: string;
-  event?: string;
-  createdAt?: number;
-  room?: Record<string, unknown>;
-  participant?: Record<string, unknown>;
-  track?: Record<string, unknown>;
-  egressInfo?: Record<string, unknown>;
-  ingressInfo?: Record<string, unknown>;
-  [k: string]: unknown;
-};
-
-/**
- * Verify a LiveKit webhook request. The signed JWT in the Authorization header
- * embeds a base64 SHA-256 digest of the body; we check both.
- */
+/** Verify LiveKit's signed request and the digest of the unmodified body. */
 export async function verifyWebhook(
   apiKey: string,
   apiSecret: string,
   body: string,
   authHeader: string,
-): Promise<WebhookPayload> {
+): Promise<unknown> {
   const token = authHeader.replace(/^Bearer\s+/i, "").trim();
   if (!token) throw new Error("missing bearer token");
 
   const { payload } = await jwtVerify(token, secretKey(apiSecret), {
     issuer: apiKey,
-    clockTolerance: ISSUER_LEEWAY_SECONDS,
+    algorithms: [ALG],
+    requiredClaims: ["exp", "sha256"],
+    clockTolerance: CLOCK_TOLERANCE_SECONDS,
   });
 
-  const expected = await sha256Base64(body);
-  const actual = String(payload.sha256 ?? "");
-  if (actual !== expected) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(body),
+  );
+  if (payload.sha256 !== encodeBase64(new Uint8Array(digest))) {
     throw new Error("webhook body hash mismatch");
   }
-
-  return JSON.parse(body) as WebhookPayload;
+  return JSON.parse(body);
 }
 
-async function sha256Base64(input: string): Promise<string> {
-  const data = new TextEncoder().encode(input);
-  const digest = await crypto.subtle.digest("SHA-256", data);
-  let s = "";
-  const view = new Uint8Array(digest);
-  for (let i = 0; i < view.length; i++) s += String.fromCharCode(view[i]);
-  return btoa(s);
+export function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
 }
 
-/**
- * Twirp RPC against LiveKit's RoomService. Signs a one-shot admin JWT and
- * POSTs JSON to `${url}/twirp/livekit.RoomService/<Method>`.
- */
-export async function roomServiceRpc<T>(args: {
-  url: string;
-  apiKey: string;
-  apiSecret: string;
-  method: string;
-  body: Record<string, unknown>;
-  grant: VideoGrant;
-}): Promise<T> {
-  const token = await signAccessToken({
-    apiKey: args.apiKey,
-    apiSecret: args.apiSecret,
-    identity: `srv-${Date.now()}`,
-    ttlSeconds: 60,
-    video: args.grant,
-  });
-  const httpUrl = args.url.replace(/^ws/, "http").replace(/\/+$/, "");
-  const res = await fetch(
-    `${httpUrl}/twirp/livekit.RoomService/${args.method}`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(args.body),
+type RoomServiceRequest =
+  | { method: "ListRooms"; body: { names?: string[] } }
+  | { method: "CreateRoom"; body: { name: string } & Record<string, unknown> }
+  | { method: "DeleteRoom"; body: { room: string } }
+  | {
+      method:
+        | "SendData"
+        | "UpdateRoomMetadata"
+        | "RemoveParticipant"
+        | "MutePublishedTrack"
+        | "UpdateParticipant";
+      body: { room: string } & Record<string, unknown>;
+    };
+
+/** Sign each Twirp request with only the permissions needed by its method. */
+export async function roomServiceRpc<T = unknown>({
+  method,
+  body,
+}: RoomServiceRequest): Promise<T> {
+  const video: VideoGrant =
+    method === "ListRooms"
+      ? { roomList: true }
+      : method === "CreateRoom" || method === "DeleteRoom"
+        ? { roomCreate: true }
+        : { roomAdmin: true, room: body.room };
+  const { token } = await signAccessToken({ ttlSeconds: 60, video });
+  const httpUrl = env.LIVEKIT_URL.replace(/^ws/i, "http").replace(/\/+$/, "");
+  const res = await fetch(`${httpUrl}/twirp/livekit.RoomService/${method}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
     },
-  );
+    body: JSON.stringify(body),
+    redirect: "error",
+  });
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(
-      `LiveKit RoomService.${args.method} failed (${res.status}): ${text}`,
-    );
+    throw new Error(`LiveKit RoomService.${method} failed (${res.status})`);
   }
   return (await res.json()) as T;
 }

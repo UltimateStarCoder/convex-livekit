@@ -24,19 +24,6 @@ import type { FunctionReference } from "convex/server";
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
     events: {
-      ingest: FunctionReference<
-        "action",
-        "internal",
-        { apiKey: string; apiSecret: string; authHeader: string; body: string },
-        {
-          error?: string;
-          event: string;
-          eventId: string;
-          handled: boolean;
-          verified: boolean;
-        },
-        Name
-      >;
       list: FunctionReference<
         "query",
         "internal",
@@ -49,9 +36,9 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           event: string;
           eventId: string;
           ingressId?: string;
+          jobId?: string;
           participantIdentity?: string;
           participantSid?: string;
-          payload: any;
           roomName?: string;
           roomSid?: string;
           trackSid?: string;
@@ -70,7 +57,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           attributes?: Record<string, string>;
           identity: string;
           joinedAt: number;
-          kind?: number;
+          kind?: number | string;
           lastEventAt: number;
           metadata?: string;
           name?: string;
@@ -78,7 +65,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
             agent?: boolean;
             canPublish?: boolean;
             canPublishData?: boolean;
-            canPublishSources?: Array<number>;
+            canPublishSources?: Array<number | string>;
             canSubscribe?: boolean;
             canUpdateMetadata?: boolean;
             hidden?: boolean;
@@ -87,7 +74,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           roomName: string;
           roomSid: string;
           sid: string;
-          state?: number;
+          state?: number | string;
         },
         Name
       >;
@@ -101,7 +88,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           attributes?: Record<string, string>;
           identity: string;
           joinedAt: number;
-          kind?: number;
+          kind?: number | string;
           lastEventAt: number;
           metadata?: string;
           name?: string;
@@ -109,7 +96,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
             agent?: boolean;
             canPublish?: boolean;
             canPublishData?: boolean;
-            canPublishSources?: Array<number>;
+            canPublishSources?: Array<number | string>;
             canSubscribe?: boolean;
             canUpdateMetadata?: boolean;
             hidden?: boolean;
@@ -118,7 +105,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           roomName: string;
           roomSid: string;
           sid: string;
-          state?: number;
+          state?: number | string;
         }>,
         Name
       >;
@@ -126,10 +113,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "action",
         "internal",
         {
-          apiKey: string;
-          apiSecret: string;
           identity: string;
-          livekitUrl: string;
           muted: boolean;
           roomName: string;
           trackSid: string;
@@ -140,13 +124,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       removeParticipant: FunctionReference<
         "action",
         "internal",
-        {
-          apiKey: string;
-          apiSecret: string;
-          identity: string;
-          livekitUrl: string;
-          roomName: string;
-        },
+        { identity: string; roomName: string },
         null,
         Name
       >;
@@ -154,11 +132,8 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "action",
         "internal",
         {
-          apiKey: string;
-          apiSecret: string;
           attributes?: Record<string, string>;
           identity: string;
-          livekitUrl: string;
           metadata?: string;
           name?: string;
           permission?: {
@@ -179,11 +154,8 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "action",
         "internal",
         {
-          apiKey: string;
-          apiSecret: string;
           departureTimeout?: number;
           emptyTimeout?: number;
-          livekitUrl: string;
           maxParticipants?: number;
           metadata?: string;
           name: string;
@@ -194,7 +166,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       deleteRoom: FunctionReference<
         "action",
         "internal",
-        { apiKey: string; apiSecret: string; livekitUrl: string; name: string },
+        { name: string },
         null,
         Name
       >;
@@ -216,9 +188,9 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
             numParticipants?: number;
             numPublishers?: number;
             sid: string;
-            turnPassword?: string;
           };
           lastEventAt: number;
+          lastEventId: string;
           name: string;
           sid: string;
           startedAt: number;
@@ -228,7 +200,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       healthCheck: FunctionReference<
         "action",
         "internal",
-        { apiKey: string; apiSecret: string; livekitUrl: string },
+        {},
         { ok: boolean; roomCount: number },
         Name
       >;
@@ -250,9 +222,9 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
             numParticipants?: number;
             numPublishers?: number;
             sid: string;
-            turnPassword?: string;
           };
           lastEventAt: number;
+          lastEventId: string;
           name: string;
           sid: string;
           startedAt: number;
@@ -262,7 +234,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       reconcileRooms: FunctionReference<
         "action",
         "internal",
-        { apiKey: string; apiSecret: string; livekitUrl: string },
+        {},
         { pruned: number },
         Name
       >;
@@ -270,12 +242,9 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "action",
         "internal",
         {
-          apiKey: string;
-          apiSecret: string;
           data: ArrayBuffer;
           destinationIdentities?: Array<string>;
           kind: "reliable" | "lossy";
-          livekitUrl: string;
           roomName: string;
           topic?: string;
         },
@@ -285,13 +254,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       updateRoomMetadata: FunctionReference<
         "action",
         "internal",
-        {
-          apiKey: string;
-          apiSecret: string;
-          livekitUrl: string;
-          metadata: string;
-          roomName: string;
-        },
+        { metadata: string; roomName: string },
         null,
         Name
       >;
@@ -302,8 +265,6 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "internal",
         {
           agentDispatch?: Array<{ agentName: string; metadata?: string }>;
-          apiKey: string;
-          apiSecret: string;
           attributes?: Record<string, string>;
           identity: string;
           metadata?: string;
@@ -312,11 +273,16 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           ttlSeconds?: number;
           videoGrant?: {
             agent?: boolean;
+            canManageAgentSession?: boolean;
             canPublish?: boolean;
             canPublishData?: boolean;
-            canPublishSources?: Array<string>;
+            canPublishSources?: Array<
+              "camera" | "microphone" | "screen_share" | "screen_share_audio"
+            >;
             canSubscribe?: boolean;
+            canSubscribeMetrics?: boolean;
             canUpdateOwnMetadata?: boolean;
+            destinationRoom?: string;
             hidden?: boolean;
             ingressAdmin?: boolean;
             recorder?: boolean;
@@ -328,7 +294,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
             roomRecord?: boolean;
           };
         },
-        { expiresAt: number; identity: string; token: string },
+        { expiresAt: number; identity: string; token: string; url: string },
         Name
       >;
     };

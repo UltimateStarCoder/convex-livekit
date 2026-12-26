@@ -1,237 +1,176 @@
 # convex-livekit
 
-[![npm version](https://badge.fury.io/js/convex-livekit.svg)](https://badge.fury.io/js/convex-livekit)
-
 <!-- START: Include on https://convex.dev/components -->
 
-A [Convex](https://convex.dev) component for [LiveKit](https://livekit.io).
+Issue LiveKit tokens, manage rooms, and subscribe to room activity from
+[Convex](https://convex.dev). The component uses the default Convex runtime,
+`jose`, and LiveKit's RoomService API. Your app owns user authentication and
+decides who can enter, observe, or moderate each room.
 
-- **Mint access tokens** server-side from a Convex action — no token endpoint to deploy.
-- **Ingest LiveKit webhooks** straight into Convex tables, signature-verified, so your UI can subscribe reactively to room and participant state.
-- **Manage rooms and participants** (create, delete, remove participant, mute tracks, send data) over LiveKit's Twirp APIs.
+## Install
 
-Why this matters: LiveKit has no "subscribe to room state" backend API — clients normally use the WebRTC SDK and listen to in-room events. This component projects LiveKit's webhooks into Convex tables, so *any* Convex query becomes a reactive view of "who's in the room right now." Dashboards, admin panels, and non-WebRTC clients all get realtime updates with one `useQuery` call.
+Use Convex 1.52 or later in the 1.x series. Before publication, run
+`npm ci && npm pack` in this repository and install the resulting tarball in
+your app with `npm install /path/to/convex-livekit-0.1.0.tgz`. The
+[included example](example/README.md) already uses the local build.
 
-Found a bug? Feature request? [File it here](https://github.com/UltimateStarCoder/convex-livekit/issues).
-
-## Installation
+Configure these values on your Convex **backend** with the dashboard or the
+interactive CLI. Use the WebSocket URL, such as
+`wss://your-project.livekit.cloud`. Keep the API key and secret out of frontend
+environment variables.
 
 ```sh
-npm install convex-livekit
+npx convex env set LIVEKIT_URL
+npx convex env set LIVEKIT_API_KEY
+npx convex env set LIVEKIT_API_SECRET
 ```
 
-Set three environment variables in your Convex deployment (`npx convex env set`):
-
-```sh
-LIVEKIT_URL=wss://your-project.livekit.cloud
-LIVEKIT_API_KEY=APIxxxxxxxx
-LIVEKIT_API_SECRET=secretxxxxxx
-```
-
-Install the component in `convex/convex.config.ts`:
+In `convex/convex.config.ts`, pass the environment references to the component
+and choose where to mount its HTTP route. Merge these declarations into your
+existing app configuration if you already have one.
 
 ```ts
 import { defineApp } from "convex/server";
+import { v } from "convex/values";
 import convexLivekit from "convex-livekit/convex.config.js";
 
-const app = defineApp();
-app.use(convexLivekit);
+const app = defineApp({
+  env: {
+    LIVEKIT_URL: v.string(),
+    LIVEKIT_API_KEY: v.string(),
+    LIVEKIT_API_SECRET: v.string(),
+  },
+});
+
+app.use(convexLivekit, {
+  env: {
+    LIVEKIT_URL: app.env.LIVEKIT_URL,
+    LIVEKIT_API_KEY: app.env.LIVEKIT_API_KEY,
+    LIVEKIT_API_SECRET: app.env.LIVEKIT_API_SECRET,
+  },
+  httpPrefix: "/livekit/",
+});
+
 export default app;
 ```
 
-Mount the webhook receiver in `convex/http.ts`:
+Run `npx convex dev` in your app to install the component and generate bindings.
+Configure [LiveKit webhooks](https://docs.livekit.io/home/server/webhooks/) to
+POST to `https://<your-deployment>.convex.site/livekit/webhook` using the same
+API key. The component defines `/webhook` and Convex supplies the prefix. Omit
+`httpPrefix` if you only use token or RoomService actions. Reactive room state
+requires webhook delivery.
+
+## Issue a join token
+
+This example grants every authenticated user access to one shared room. For
+private rooms, check membership on the server before issuing a token or
+returning room data. Derive the participant identity and grants on the server.
 
 ```ts
-import { httpRouter } from "convex/server";
-import { registerRoutes } from "convex-livekit";
-import { components } from "./_generated/api";
-
-const http = httpRouter();
-registerRoutes(http, components.convexLivekit);
-export default http;
-```
-
-Then in the LiveKit Cloud dashboard (**Settings → Webhooks**), point the webhook URL at:
-
-```text
-https://<your-convex-deployment>.convex.site/livekit/webhook
-```
-
-Customise the path by passing `{ path: "/your/path" }` to `registerRoutes`.
-
-## Usage
-
-Construct a `LiveKit` client once per Convex module, passing in the component handle. The constructor reads `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` from your Convex environment unless you override them.
-
-```ts
-// convex/livekit.ts
-import { v } from "convex/values";
+// convex/calls.ts
 import { LiveKit } from "convex-livekit";
 import { components } from "./_generated/api";
 import { action, query } from "./_generated/server";
 
 const livekit = new LiveKit(components.convexLivekit);
-```
+const roomName = "demo-room";
 
-### Mint a join token
-
-```ts
-export const joinRoom = action({
-  args: { room: v.string() },
-  handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("Not authenticated");
-
-    return await livekit.mintToken(ctx, {
-      identity: identity.tokenIdentifier,
+export const join = action({
+  args: {},
+  handler: async (ctx) => {
+    const user = await ctx.auth.getUserIdentity();
+    if (!user) throw new Error("Not authenticated");
+    return livekit.mintToken(ctx, {
+      identity: user.tokenIdentifier,
+      name: user.name,
+      ttlSeconds: 600,
       grant: {
-        room: args.room,
+        room: roomName,
         roomJoin: true,
-        canPublish: true,
         canSubscribe: true,
-        canPublishData: true,
+        canPublish: true,
       },
     });
   },
 });
-```
 
-The frontend hands `token` and `url` directly to a LiveKit client (`@livekit/components-react`, `@livekit/react-native`, etc).
-
-### Subscribe to room state reactively
-
-These queries read from the webhook-projected tables — no LiveKit API call per read.
-
-```ts
-export const watchRoom = query({
-  args: { name: v.string() },
-  handler: async (ctx, args) => ({
-    room: await livekit.getRoom(ctx, args.name),
-    participants: await livekit.listParticipants(ctx, args.name),
-  }),
-});
-
-export const listActiveRooms = query({
+export const watch = query({
   args: {},
-  handler: (ctx) => livekit.listRooms(ctx),
-});
-
-export const recentEvents = query({
-  args: { name: v.string() },
-  handler: (ctx, args) =>
-    livekit.listEvents(ctx, { roomName: args.name, limit: 50 }),
-});
-```
-
-In React:
-
-```tsx
-const state = useQuery(api.livekit.watchRoom, { name: "demo-room" });
-// state.room, state.participants — both update live as webhooks fire
-```
-
-### Server-side room admin
-
-```ts
-export const kick = action({
-  args: { room: v.string(), identity: v.string() },
-  handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    return livekit.removeParticipant(ctx, {
-      roomName: args.room,
-      identity: args.identity,
-    });
-  },
-});
-
-export const endRoom = action({
-  args: { room: v.string() },
-  handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    return livekit.deleteRoom(ctx, args.room);
+  handler: async (ctx) => {
+    if (!(await ctx.auth.getUserIdentity()))
+      throw new Error("Not authenticated");
+    const participants = await livekit.listParticipants(ctx, roomName);
+    return participants
+      .filter((p) => !p.permission?.hidden)
+      .map(({ sid, name, joinedAt }) => ({ sid, name, joinedAt }));
   },
 });
 ```
 
-Other methods: `createRoom`, `updateRoomMetadata`, `sendData`, `mutePublishedTrack`, `updateParticipant`, `getParticipant`, `healthCheck`, `reconcileRooms`.
+Pass the returned `url` and `token` to a LiveKit client to connect. `expiresAt`
+is the token expiration in Unix seconds. Subscribe with
+`useQuery(api.calls.watch)` in an authenticated React subtree. The optional
+`convex-livekit/react` entry point also exports `useLiveKitRoom` for apps with
+separate room and participant queries.
 
-## Security & auth
+## Server API
 
-The component is **stateless about your users.** It knows nothing about who is calling, only about LiveKit rooms and participants. Two rules:
+Call these methods on the `LiveKit` instance. The first argument is the Convex
+function context. Use an app-side role check for all administrative operations.
+Filter private fields and hidden participants before exposing results to other
+users.
 
-1. **Never expose `components.convexLivekit.*` directly to clients.** Always wrap the LiveKit methods inside an authenticated app-side mutation, query, or action that calls `ctx.auth.getUserIdentity()` first.
-2. **Derive the LiveKit `identity` from `ctx.auth`, not from a function argument.** Accepting an `identity: string` argument would let any caller mint a token for any user.
+| Context                   | Methods                                                                    |
+| ------------------------- | -------------------------------------------------------------------------- |
+| Query, mutation or action | `getRoom`, `listRooms`, `getParticipant`, `listParticipants`, `listEvents` |
+| Action                    | `mintToken`, `createRoom`, `deleteRoom`, `updateRoomMetadata`, `sendData`  |
+| Action                    | `removeParticipant`, `mutePublishedTrack`, `updateParticipant`             |
+| Action                    | `healthCheck`, `reconcileRooms`                                            |
 
-The webhook endpoint is signature-verified using your `LIVEKIT_API_SECRET` (HMAC-SHA256 over a JWT in the `Authorization` header, plus a SHA-256 body digest in the JWT claim). Forged events are dropped and logged with `console.error`; legitimate events from your LiveKit project are inserted atomically.
+- Room and event lists default to 100 items. Participants default to 200. List
+  limits are capped at 500. Events are ordered newest first.
+- `updateParticipant` replaces the permission set when `permission` is provided.
+  Include all permissions the participant should retain. Omit `permission` for a
+  metadata-only change.
+- `healthCheck` lists rooms on the LiveKit server. `reconcileRooms` checks local
+  sessions in batches and prunes missing ones. Schedule it from an internal
+  action if you need periodic recovery from missed room closures.
 
-## Background maintenance
+## Webhooks and retention
 
-Two crons keep the projected tables clean:
+The HTTP action verifies the signed JWT and the digest of the exact request
+body. It returns 401 for invalid authorization, 400 for malformed signed events,
+413 for bodies over 256 KiB and 500 for persistence failures. Verified retries
+return 200. Within the retention window, an event ID is applied only once.
 
-- **Events purge** is built into the component and runs hourly, deleting events older than 7 days. Override by writing your own cron in the app's `crons.ts` that calls `components.convexLivekit.events.purge`.
-- **Stale room reconciliation** ships as an action you schedule yourself (it needs your LiveKit credentials, which only the app has). Example:
+Room starts and participant joins establish active sessions. Leaves, aborted
+connections and room finishes remove matching sessions. Cleanup continues in
+batches for large rooms. Delayed events from old sessions cannot remove a
+replacement session with the same name.
 
-  ```ts
-  // convex/crons.ts
-  import { cronJobs } from "convex/server";
-  import { internal } from "./_generated/api";
-
-  const crons = cronJobs();
-  crons.interval("livekit-reconcile", { minutes: 10 }, internal.livekit.reconcile, {});
-  export default crons;
-
-  // convex/livekit.ts (add to your LiveKit module)
-  export const reconcile = internalAction({
-    args: {},
-    handler: (ctx) => livekit.reconcileRooms(ctx),
-  });
-  ```
-
-## How it works
-
-| Webhook event                           | Effect                                                                      |
-| --------------------------------------- | --------------------------------------------------------------------------- |
-| `room_started`                          | Insert/replace row in `rooms` table.                                        |
-| `room_finished`                         | Delete the `rooms` row and any lingering `participants` rows for that room. |
-| `participant_joined`                    | Insert/replace row in `participants` table.                                 |
-| `participant_left`                      | Delete the matching `participants` row.                                     |
-| `participant_connection_aborted`        | Delete the matching `participants` row.                                     |
-| `track_published` / `track_unpublished` | Logged to `events` table only.                                              |
-| `egress_*`, `ingress_*`                 | Logged to `events` table only.                                              |
-
-All events are inserted into the `events` table (indexed by `eventId`, `roomName`, `event`, and `createdAt`) inside a single transaction with the state-table change. Dedup is by `eventId`, so LiveKit's automatic retries are safe.
-
-## Runtime notes
-
-The component is implemented in pure V8 — it uses `jose` (web-standard JWT) and `fetch` for LiveKit's Twirp APIs, with no `livekit-server-sdk` dependency. That means every action runs in Convex's default runtime (no `"use node"` files), and the component works seamlessly inside Convex deployments.
+The event log stores event type, timestamp and identifiers. It excludes raw
+payloads, TURN passwords and stream keys. Active room and participant records
+can include metadata. Stored timestamps are Unix milliseconds. An hourly job
+removes events older than seven days.
 
 <!-- END: Include on https://convex.dev/components -->
 
-## Running the example
+## Development
 
-```sh
-npm i
-npm run dev          # starts convex backend + watch build
-npm run dev:frontend # starts the Vite app
-```
+Use Node 24 or 26. Run `npm ci`, `npm run check` and `npm audit` from the
+repository root. The checks build the package, run the tests, type-check the
+library and example, lint, and bundle the demo. TypeScript 7 supplies `tsc`. The
+TypeScript 6 compatibility package supports tools that use its JavaScript API.
+The lint plugin override keeps its parser and utilities aligned with
+`typescript-eslint`.
 
-Then point a LiveKit project's webhook URL at your dev deployment and connect any LiveKit client to see participants populate.
+The [example setup guide](example/README.md) covers Clerk login, developer
+credentials and optional moderation. Clerk is used only by the demo.
+`npm run build:codegen` regenerates the component API and builds the library.
+`npm run test:e2e` pushes the example to your selected development deployment.
 
-## Layout
-
-```text
-src/
-├── component/
-│   ├── convex.config.ts    defineComponent("convexLivekit")
-│   ├── schema.ts           rooms, participants, events tables
-│   ├── lk.ts               jose-based JWT signing/verifying + Twirp RPC helper
-│   ├── tokens.ts           access token mint action
-│   ├── rooms.ts            reactive room queries + room admin actions
-│   ├── participants.ts     reactive participant queries + admin actions
-│   ├── events.ts           webhook ingest + state-projection mutation
-│   └── crons.ts            hourly events purge
-├── client/
-│   └── index.ts            LiveKit class + registerRoutes helper
-└── react/
-    └── index.ts            useLiveKitRoom hook
-```
+To test a consuming app, register `convex-livekit/test` with `convex-test`
+0.0.76 or later. See [the named component test](src/client/index.test.ts) and
+[example app tests](example/convex/example.test.ts). Supply dummy LiveKit values
+through Vitest's `test.env` as in [vitest.config.js](vitest.config.js).

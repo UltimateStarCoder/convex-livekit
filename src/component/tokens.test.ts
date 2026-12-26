@@ -1,58 +1,79 @@
-/// <reference types="vite/client" />
-
 import { jwtVerify } from "jose";
 import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api.js";
-import { initConvexTest } from "./setup.test.js";
+import { initConvexTest, testEnv } from "./setup.test.js";
 
-const API_KEY = "APITestKey";
-const API_SECRET = "supersecretkeyfortestingonly_at_least_32b";
+const secret = new TextEncoder().encode(testEnv.LIVEKIT_API_SECRET);
 
 describe("tokens.mint", () => {
-  test("returns a JWT signed with the api secret, carrying identity + grants", async () => {
+  test("signs the requested grants and returns the exact JWT expiration", async () => {
     const t = initConvexTest();
     const result = await t.action(api.tokens.mint, {
-      apiKey: API_KEY,
-      apiSecret: API_SECRET,
       identity: "alice",
       name: "Alice",
       ttlSeconds: 600,
-      videoGrant: { room: "demo", roomJoin: true, canPublish: true },
+      videoGrant: {
+        room: "demo",
+        roomJoin: true,
+        canPublish: true,
+        canPublishSources: ["microphone"],
+      },
     });
 
     expect(result.identity).toBe("alice");
-    expect(result.token).toMatch(/^eyJ/);
-
-    const { payload } = await jwtVerify(
-      result.token,
-      new TextEncoder().encode(API_SECRET),
-      { issuer: API_KEY },
-    );
-    expect(payload.sub).toBe("alice");
-    expect(payload.name).toBe("Alice");
-    expect((payload.video as { room?: string }).room).toBe("demo");
-    expect((payload.video as { roomJoin?: boolean }).roomJoin).toBe(true);
+    expect(result.url).toBe(testEnv.LIVEKIT_URL);
+    const { payload } = await jwtVerify(result.token, secret, {
+      issuer: testEnv.LIVEKIT_API_KEY,
+      algorithms: ["HS256"],
+    });
+    expect(payload).toMatchObject({
+      sub: "alice",
+      name: "Alice",
+      exp: result.expiresAt,
+      iat: result.expiresAt - 600,
+      video: {
+        room: "demo",
+        roomJoin: true,
+        canPublish: true,
+        canPublishSources: ["microphone"],
+      },
+    });
   });
 
   test("includes agent dispatch when provided", async () => {
     const t = initConvexTest();
     const result = await t.action(api.tokens.mint, {
-      apiKey: API_KEY,
-      apiSecret: API_SECRET,
       identity: "bob",
-      videoGrant: { room: "support" },
+      videoGrant: { room: "support", roomJoin: true },
       agentDispatch: [{ agentName: "support-bot", metadata: "tier=pro" }],
     });
-    const { payload } = await jwtVerify(
-      result.token,
-      new TextEncoder().encode(API_SECRET),
-      { issuer: API_KEY },
+    const { payload } = await jwtVerify(result.token, secret, {
+      issuer: testEnv.LIVEKIT_API_KEY,
+    });
+    expect(payload.roomConfig).toEqual({
+      agents: [{ agentName: "support-bot", metadata: "tier=pro" }],
+    });
+  });
+
+  test.each([0, -1, 0.5, Infinity, NaN])(
+    "rejects invalid TTL %s",
+    async (ttlSeconds) => {
+      const t = initConvexTest();
+      await expect(
+        t.action(api.tokens.mint, { identity: "alice", ttlSeconds }),
+      ).rejects.toThrow(/ttlSeconds/);
+    },
+  );
+
+  test("requires an identity and scopes join and admin grants to a room", async () => {
+    const t = initConvexTest();
+    await expect(t.action(api.tokens.mint, { identity: " " })).rejects.toThrow(
+      /identity/,
     );
-    const roomConfig = payload.roomConfig as {
-      agents?: Array<{ agentName: string; metadata?: string }>;
-    };
-    expect(roomConfig.agents).toEqual([
-      { agentName: "support-bot", metadata: "tier=pro" },
-    ]);
+    for (const videoGrant of [{ roomJoin: true }, { roomAdmin: true }]) {
+      await expect(
+        t.action(api.tokens.mint, { identity: "alice", videoGrant }),
+      ).rejects.toThrow(/room is required/);
+    }
   });
 });

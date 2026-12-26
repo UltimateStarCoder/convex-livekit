@@ -10,6 +10,8 @@
 
 import type * as crons from "../crons.js";
 import type * as events from "../events.js";
+import type * as http from "../http.js";
+import type * as limits from "../limits.js";
 import type * as lk from "../lk.js";
 import type * as participants from "../participants.js";
 import type * as rooms from "../rooms.js";
@@ -25,6 +27,8 @@ import { anyApi, componentsGeneric } from "convex/server";
 const fullApi: ApiFromModules<{
   crons: typeof crons;
   events: typeof events;
+  http: typeof http;
+  limits: typeof limits;
   lk: typeof lk;
   participants: typeof participants;
   rooms: typeof rooms;
