@@ -6,12 +6,17 @@ main {
 }
 
 header,
+form,
 section li {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
+}
+
+form {
+  justify-content: flex-start;
 }
 
 section {
@@ -36,15 +41,4 @@ button.danger {
 button:disabled {
   opacity: 0.6;
   cursor: progress;
-}
-
-.token-block {
-  margin-top: 1rem;
-  padding: 0.25rem 1rem 1rem;
-  background: rgb(128 128 128 / 10%);
-  border-radius: 6px;
-}
-
-summary {
-  cursor: pointer;
 }

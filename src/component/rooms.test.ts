@@ -101,9 +101,9 @@ test("reconciliation checks every batch and cleans participants of missing sessi
   const t = initConvexTest();
   await t.run(async (ctx) => {
     for (let i = 0; i < 50; i++) {
-      await ctx.db.insert("rooms", session(`active-${i}`, `RM_${i}`));
+      await ctx.db.insert("activeRooms", session(`active-${i}`, `RM_${i}`));
     }
-    await ctx.db.insert("rooms", session("stale", "RM_OLD"));
+    await ctx.db.insert("activeRooms", session("stale", "RM_OLD"));
     await ctx.db.insert("participants", {
       roomName: "stale",
       roomSid: "RM_OLD",
@@ -134,20 +134,24 @@ test("reconciliation checks every batch and cleans participants of missing sessi
 test("reconciliation preserves a session updated or replaced during ListRooms", async () => {
   const t = initConvexTest();
   const id = await t.run((ctx) =>
-    ctx.db.insert("rooms", session("demo", "RM_1")),
+    ctx.db.insert("activeRooms", session("demo", "RM_1")),
   );
   const stale = await t.query(internal.rooms.roomSessions, { after: "" });
   // Two events can have the same LiveKit timestamp.
-  await t.run((ctx) => ctx.db.patch("rooms", id, { lastEventId: "EV_2" }));
+  await t.run((ctx) =>
+    ctx.db.patch("activeRooms", id, { lastEventId: "EV_2" }),
+  );
   expect(await t.mutation(internal.rooms.pruneRooms, { stale })).toBe(0);
-  await t.run((ctx) => ctx.db.replace("rooms", id, session("demo", "RM_2")));
+  await t.run((ctx) =>
+    ctx.db.replace("activeRooms", id, session("demo", "RM_2")),
+  );
   expect(await t.mutation(internal.rooms.pruneRooms, { stale })).toBe(0);
   expect((await t.query(api.rooms.get, { name: "demo" }))?.sid).toBe("RM_2");
 });
 
 test("reconciliation rejects malformed responses before pruning", async () => {
   const t = initConvexTest();
-  await t.run((ctx) => ctx.db.insert("rooms", session("demo", "RM_1")));
+  await t.run((ctx) => ctx.db.insert("activeRooms", session("demo", "RM_1")));
   vi.stubGlobal("fetch", async () => Response.json({ rooms: [{}] }));
   await expect(t.action(api.rooms.reconcileRooms)).rejects.toThrow(
     /Invalid LiveKit/,

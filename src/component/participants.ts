@@ -87,7 +87,22 @@ export const updateParticipant = action({
         canSubscribe: v.optional(v.boolean()),
         canPublish: v.optional(v.boolean()),
         canPublishData: v.optional(v.boolean()),
+        canPublishSources: v.optional(
+          v.array(
+            v.union(
+              v.literal("CAMERA"),
+              v.literal("MICROPHONE"),
+              v.literal("SCREEN_SHARE"),
+              v.literal("SCREEN_SHARE_AUDIO"),
+            ),
+          ),
+        ),
         canUpdateMetadata: v.optional(v.boolean()),
+        canSubscribeMetrics: v.optional(v.boolean()),
+        canManageAgentSession: v.optional(v.boolean()),
+        canReceiveSensitiveData: v.optional(
+          v.array(v.literal("SC_CALL_INPUT")),
+        ),
         hidden: v.optional(v.boolean()),
       }),
     ),

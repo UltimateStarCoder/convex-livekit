@@ -29,6 +29,8 @@ export const videoGrantValidator = v.object({
   canUpdateOwnMetadata: v.optional(v.boolean()),
   canSubscribeMetrics: v.optional(v.boolean()),
   canManageAgentSession: v.optional(v.boolean()),
+  // Video grants use lowercase class names, unlike protobuf permissions.
+  canReceiveSensitiveData: v.optional(v.array(v.literal("call_input"))),
   destinationRoom: v.optional(v.string()),
   hidden: v.optional(v.boolean()),
   recorder: v.optional(v.boolean()),
@@ -40,6 +42,28 @@ export type VideoGrant = Infer<typeof videoGrantValidator>;
 export const agentDispatchValidator = v.object({
   agentName: v.string(),
   metadata: v.optional(v.string()),
+  attributes: v.optional(v.record(v.string(), v.string())),
+  deployment: v.optional(v.string()),
+  threadId: v.optional(v.string()),
+  restartPolicy: v.optional(
+    v.union(v.literal("JRP_ON_FAILURE"), v.literal("JRP_NEVER")),
+  ),
+});
+
+// LiveKit accepts these creation options in both RoomConfiguration on
+// a join token and CreateRoomRequest on the RoomService API.
+export const roomOptions = {
+  emptyTimeout: v.optional(v.number()),
+  departureTimeout: v.optional(v.number()),
+  maxParticipants: v.optional(v.number()),
+  metadata: v.optional(v.string()),
+  tags: v.optional(v.record(v.string(), v.string())),
+  agents: v.optional(v.array(agentDispatchValidator)),
+};
+
+export const roomConfigValidator = v.object({
+  name: v.optional(v.string()),
+  ...roomOptions,
 });
 
 type AccessTokenInput = {
@@ -49,10 +73,8 @@ type AccessTokenInput = {
   attributes?: Record<string, string>;
   ttlSeconds: number;
   video?: VideoGrant;
-  roomConfig?: {
-    agents?: Infer<typeof agentDispatchValidator>[];
-    name?: string;
-  };
+  roomPreset?: string;
+  roomConfig?: Infer<typeof roomConfigValidator>;
 };
 
 function secretKey(apiSecret: string): Uint8Array {
@@ -67,6 +89,7 @@ export async function signAccessToken(input: AccessTokenInput) {
     name,
     metadata,
     attributes,
+    roomPreset,
     roomConfig,
   } = input;
   if ((video?.roomJoin || video?.roomAdmin) && !video.room?.trim()) {
@@ -82,7 +105,14 @@ export async function signAccessToken(input: AccessTokenInput) {
     throw new Error("ttlSeconds must be a positive integer");
   }
 
-  const jwt = new SignJWT({ name, metadata, attributes, video, roomConfig })
+  const jwt = new SignJWT({
+    name,
+    metadata,
+    attributes,
+    video,
+    roomPreset,
+    roomConfig,
+  })
     .setProtectedHeader({ alg: ALG, typ: "JWT" })
     .setIssuer(env.LIVEKIT_API_KEY)
     .setIssuedAt(issuedAt)

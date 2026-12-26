@@ -1,43 +1,50 @@
 # LiveKit demo
 
-The example uses [Clerk with Convex](https://docs.convex.dev/auth/clerk#react).
-The component itself works with any auth provider. Every signed-in demo user can
-join `demo-room` and view its recent activity. Use a development LiveKit
-project.
+Join `demo-room` from a browser and watch LiveKit webhooks update a Convex
+dashboard. This development example uses a shared demo key. You can use the
+component with any auth provider. In your own app, check the caller's identity
+and room permissions on the server before issuing tokens or moderating a room.
 
 ## Set up the demo
 
 1. Run `npm ci` from the repository root. Run `npx convex init` if you still
    need to choose a development deployment. Verify that the root `.env.local`
    contains `VITE_CONVEX_URL`.
-2. Activate the
-   [Convex integration in Clerk](https://dashboard.clerk.com/apps/setup/convex).
-   Copy the Frontend API URL and the
-   [publishable key](https://dashboard.clerk.com/last-active?path=api-keys) for
-   the same Clerk application.
-3. Add `VITE_CLERK_PUBLISHABLE_KEY=pk_test_...` to the root `.env.local`. Vite
-   exposes variables prefixed with `VITE_` to browsers.
-4. Set the following variables on the Convex development deployment using the
-   dashboard or `npx convex env set`. Keep the LiveKit API secret on the server.
+2. Use a development LiveKit project. Set these variables on your Convex
+   development deployment using the dashboard or `npx convex env set`. Generate
+   separate random values for the demo keys. Keep all of these variables out of
+   the browser bundle. Vite exposes variables prefixed with `VITE_`.
 
-   | Variable                  | Value                                        |
-   | ------------------------- | -------------------------------------------- |
-   | `CLERK_JWT_ISSUER_DOMAIN` | Clerk Frontend API URL, including `https://` |
-   | `LIVEKIT_URL`             | LiveKit server URL, including `wss://`       |
-   | `LIVEKIT_API_KEY`         | LiveKit project API key                      |
-   | `LIVEKIT_API_SECRET`      | Matching LiveKit API secret                  |
+   | Variable                 | Value                                           |
+   | ------------------------ | ----------------------------------------------- |
+   | `LIVEKIT_URL`            | LiveKit server URL, including `wss://`          |
+   | `LIVEKIT_API_KEY`        | LiveKit project API key                         |
+   | `LIVEKIT_API_SECRET`     | Matching LiveKit API secret                     |
+   | `LIVEKIT_DEMO_KEY`       | Key for joining and viewing activity            |
+   | `LIVEKIT_DEMO_ADMIN_KEY` | Optional key that also grants moderation access |
 
-5. Run `npm run dev` and `npm run dev:frontend` in separate terminals from the
+   Access is disabled when neither demo key is set.
+
+3. Run `npm run dev` and `npm run dev:frontend` in separate terminals from the
    repository root. Configure LiveKit to send signed webhooks to
    `https://<your-deployment>.convex.site/livekit/webhook`. A local deployment
    needs a publicly reachable HTTPS endpoint to receive LiveKit Cloud webhooks.
 
 ## Try it
 
-Sign in, choose **Mint token**, and use the displayed URL and token with a
-LiveKit client within ten minutes. The dashboard updates when LiveKit sends
-webhooks. Signing out removes the dashboard and token from the page.
+Enter your demo key and choose **Open demo**. Never paste your LiveKit API
+secret into the demo. The app keeps the demo key in memory for the session.
 
-To enable moderation, set the optional Convex variable `LIVEKIT_DEMO_ADMIN` to
-the full **Your identity** value shown after minting a token. Leave it unset to
-disable moderation. Only that user can remove participants or end the room.
+Choose **Join room**. Convex assigns a new participant identity and issues a
+ten-minute token. The
+[LiveKit JS SDK](https://docs.livekit.io/reference/client-sdk-js/classes/Room.html)
+connects directly from the browser. The demo uses no camera or microphone and
+doesn't subscribe to remote tracks. Choose **Leave room** to disconnect while
+watching the dashboard. **Close demo** disconnects and clears the demo key.
+
+The connection status comes from the SDK. Participants and recent events update
+when Convex receives LiveKit webhooks. If you're connected but don't see
+yourself in the list, check the webhook configuration.
+
+To try moderation, open the demo in a second tab with the admin key. Use
+**Remove** to disconnect one participant or **End room** to disconnect everyone.

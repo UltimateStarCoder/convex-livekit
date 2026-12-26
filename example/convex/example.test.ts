@@ -8,7 +8,8 @@ import { api } from "./_generated/api.js";
 import schema from "./schema.js";
 
 const modules = import.meta.glob(["./**/*.*s", "!./**/*.test.ts"]);
-const tokenIdentifier = "https://example.clerk.accounts.dev|user_123";
+const member = { demoKey: "demo-member-for-tests" };
+const admin = { demoKey: "demo-admin-for-tests" };
 
 function initConvexTest() {
   const t = convexTest(schema, modules);
@@ -22,45 +23,48 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-test("anonymous callers cannot mint tokens, read activity or moderate", async () => {
-  const t = initConvexTest();
-  await expect(t.action(api.example.joinRoom)).rejects.toThrow(
-    "Not authenticated",
-  );
-  await expect(t.query(api.example.watchRoom)).rejects.toThrow(
-    "Not authenticated",
-  );
-  await expect(t.query(api.example.listRoomEvents)).rejects.toThrow(
-    "Not authenticated",
-  );
-  await expect(t.action(api.example.endRoom)).rejects.toThrow(
-    "Not authenticated",
-  );
-  await expect(
-    t.action(api.example.kickParticipant, { identity: "target" }),
-  ).rejects.toThrow("Not authenticated");
-});
+test.each(["", "wrong", "demo-member-for-tests"])(
+  "a disabled demo denies access with %j",
+  async (demoKey) => {
+    vi.stubEnv("LIVEKIT_DEMO_KEY", undefined);
+    vi.stubEnv("LIVEKIT_DEMO_ADMIN_KEY", undefined);
+    const t = initConvexTest();
+    await expect(t.action(api.example.joinRoom, { demoKey })).rejects.toThrow(
+      "Demo access required",
+    );
+    expect(await t.query(api.example.watchRoom, { demoKey })).toBeNull();
+    expect(await t.query(api.example.listRoomEvents, { demoKey })).toEqual([]);
+    await expect(t.action(api.example.endRoom, { demoKey })).rejects.toThrow(
+      "Administrator access required",
+    );
+  },
+);
 
-test("join tokens use the signed-in identity and only grant access to the demo room", async () => {
-  const t = initConvexTest().withIdentity({ tokenIdentifier });
-  const result = await t.action(api.example.joinRoom);
-  expect(result.identity).toBe(tokenIdentifier);
+test("join tokens have a fresh server identity and only allow demo presence", async () => {
+  const t = initConvexTest();
+  await expect(
+    t.action(api.example.joinRoom, { demoKey: "wrong" }),
+  ).rejects.toThrow("Demo access required");
+  const result = await t.action(api.example.joinRoom, member);
+  expect(result.identity).not.toBe(
+    (await t.action(api.example.joinRoom, member)).identity,
+  );
   expect(result.url).toBe(process.env.LIVEKIT_URL);
   const claims = decodeJwt(result.token);
-  expect(claims.sub).toBe(tokenIdentifier);
+  expect(claims.sub).toBe(result.identity);
+  expect(JSON.stringify(claims)).not.toContain(member.demoKey);
   expect(claims.video).toEqual({
     room: "demo-room",
     roomJoin: true,
-    canPublish: true,
-    canSubscribe: true,
-    canPublishData: true,
+    canPublish: false,
+    canSubscribe: false,
+    canPublishData: false,
   });
   expect(result.expiresAt).toBe(claims.iat! + 600);
 });
 
 test("participants only receive the fields needed to render the dashboard", async () => {
-  vi.stubEnv("LIVEKIT_DEMO_ADMIN", undefined);
-  const t = initConvexTest().withIdentity({ tokenIdentifier });
+  const t = initConvexTest();
   const participants = vi
     .spyOn(LiveKit.prototype, "listParticipants")
     .mockResolvedValue([
@@ -99,13 +103,13 @@ test("participants only receive the fields needed to render the dashboard", asyn
       roomName: "demo-room",
     },
   ]);
-  const state = await t.query(api.example.watchRoom);
-  expect(state.isAdmin).toBe(false);
-  expect(state.participants).toEqual([
+  const state = await t.query(api.example.watchRoom, member);
+  expect(state?.isAdmin).toBe(false);
+  expect(state?.participants).toEqual([
     { sid: "PA", joinedAt: 123, name: "Alex" },
   ]);
   expect(participants).toHaveBeenCalledWith(expect.anything(), "demo-room");
-  expect(await t.query(api.example.listRoomEvents)).toEqual([
+  expect(await t.query(api.example.listRoomEvents, member)).toEqual([
     { eventId: "EV", event: "participant_joined", createdAt: 123 },
   ]);
   expect(events).toHaveBeenCalledWith(expect.anything(), {
@@ -114,28 +118,24 @@ test("participants only receive the fields needed to render the dashboard", asyn
   });
 });
 
-test("only the configured full token identifier can moderate the demo room", async () => {
-  vi.stubEnv("LIVEKIT_DEMO_ADMIN", tokenIdentifier);
+test("only a distinct moderator key can moderate the demo room", async () => {
   const fetch = vi.fn(async (_url: string, _options: RequestInit) =>
     Response.json({}),
   );
   vi.stubGlobal("fetch", fetch);
   const t = initConvexTest();
-  const other = t.withIdentity({
-    tokenIdentifier: "https://another.example|user_123",
-  });
-  await expect(other.action(api.example.endRoom)).rejects.toThrow(
+  vi.stubEnv("LIVEKIT_DEMO_ADMIN_KEY", member.demoKey);
+  await expect(t.action(api.example.endRoom, member)).rejects.toThrow(
     "Administrator access required",
   );
+  vi.unstubAllEnvs();
   await expect(
-    other.action(api.example.kickParticipant, { identity: "target" }),
+    t.action(api.example.kickParticipant, { ...member, identity: "target" }),
   ).rejects.toThrow("Administrator access required");
   expect(fetch).not.toHaveBeenCalled();
-
-  const admin = t.withIdentity({ tokenIdentifier });
-  expect((await admin.query(api.example.watchRoom)).isAdmin).toBe(true);
-  await admin.action(api.example.kickParticipant, { identity: "target" });
-  await admin.action(api.example.endRoom);
+  expect((await t.query(api.example.watchRoom, admin))?.isAdmin).toBe(true);
+  await t.action(api.example.kickParticipant, { ...admin, identity: "target" });
+  await t.action(api.example.endRoom, admin);
   expect(
     fetch.mock.calls.map(([, options]) => JSON.parse(String(options.body))),
   ).toEqual([{ room: "demo-room", identity: "target" }, { room: "demo-room" }]);

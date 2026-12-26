@@ -18,7 +18,7 @@ function makeEvent(event: string, overrides: Record<string, unknown> = {}) {
 }
 
 describe("events.handleEvent — projection", () => {
-  test("room_started inserts a rooms row", async () => {
+  test("room_started adds an active room", async () => {
     const t = initConvexTest();
     const payload = makeEvent("room_started", {
       room: { sid: "RM_1", name: "demo", numParticipants: 0 },

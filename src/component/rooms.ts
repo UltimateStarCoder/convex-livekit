@@ -8,18 +8,18 @@ import {
   type QueryCtx,
 } from "./_generated/server.js";
 import { listLimit } from "./limits.js";
-import { encodeBase64, roomServiceRpc } from "./lk.js";
+import { encodeBase64, roomOptions, roomServiceRpc } from "./lk.js";
 import { roomFields } from "./schema.js";
 
 const roomDocValidator = v.object({
-  _id: v.id("rooms"),
+  _id: v.id("activeRooms"),
   _creationTime: v.number(),
   ...roomFields,
 });
 
 export async function getRoomByName(ctx: QueryCtx, name: string) {
   return await ctx.db
-    .query("rooms")
+    .query("activeRooms")
     .withIndex("by_name", (q) => q.eq("name", name))
     .unique();
 }
@@ -35,7 +35,7 @@ export const list = query({
   returns: v.array(roomDocValidator),
   handler: async (ctx, args) => {
     return await ctx.db
-      .query("rooms")
+      .query("activeRooms")
       .order("desc")
       .take(listLimit(args.limit, 100));
   },
@@ -44,10 +44,8 @@ export const list = query({
 export const createRoom = action({
   args: {
     name: v.string(),
-    emptyTimeout: v.optional(v.number()),
-    departureTimeout: v.optional(v.number()),
-    maxParticipants: v.optional(v.number()),
-    metadata: v.optional(v.string()),
+    roomPreset: v.optional(v.string()),
+    ...roomOptions,
   },
   returns: v.object({ sid: v.string(), name: v.string() }),
   handler: async (_ctx, args) => {
@@ -141,7 +139,7 @@ export const healthCheck = action({
 
 const RECONCILE_BATCH = 50;
 const roomSession = v.object({
-  _id: v.id("rooms"),
+  _id: v.id("activeRooms"),
   name: v.string(),
   sid: v.string(),
   lastEventId: v.string(),
@@ -152,7 +150,7 @@ export const roomSessions = internalQuery({
   returns: v.array(roomSession),
   handler: async (ctx, { after }) => {
     const rooms = await ctx.db
-      .query("rooms")
+      .query("activeRooms")
       .withIndex("by_name", (q) => q.gt("name", after))
       .take(RECONCILE_BATCH);
     return rooms.map(({ _id, name, sid, lastEventId }) => ({
@@ -202,7 +200,7 @@ export const pruneRooms = internalMutation({
   handler: async (ctx, { stale }) => {
     let pruned = 0;
     for (const session of stale) {
-      const room = await ctx.db.get("rooms", session._id);
+      const room = await ctx.db.get("activeRooms", session._id);
       // A webhook may have updated or replaced this session during ListRooms.
       if (
         room?.sid !== session.sid ||
@@ -210,7 +208,7 @@ export const pruneRooms = internalMutation({
       ) {
         continue;
       }
-      await ctx.db.delete("rooms", room._id);
+      await ctx.db.delete("activeRooms", room._id);
       await ctx.scheduler.runAfter(0, internal.events.clearParticipantsBatch, {
         roomName: room.name,
         roomSid: room.sid,

@@ -1,26 +1,39 @@
-import { SignInButton, UserButton } from "@clerk/react";
-import {
-  Authenticated,
-  AuthLoading,
-  Unauthenticated,
-  useAction,
-  useQuery,
-} from "convex/react";
+import { useAction, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../convex/_generated/api";
+import { connectToRoom, type RoomConnection } from "./roomConnection";
 import "./App.css";
 
-function RoomDashboard() {
-  const state = useQuery(api.example.watchRoom);
-  const events = useQuery(api.example.listRoomEvents);
+const statusText = {
+  disconnected: "Disconnected",
+  connecting: "Joining…",
+  connected: "Connected",
+  reconnecting: "Reconnecting…",
+  failed: "Could not join the room. Check your connection and try again.",
+};
+
+function RoomDashboard({
+  state,
+  demoKey,
+}: {
+  state: NonNullable<FunctionReturnType<typeof api.example.watchRoom>>;
+  demoKey: string;
+}) {
+  const events = useQuery(api.example.listRoomEvents, { demoKey });
   const join = useAction(api.example.joinRoom);
   const kick = useAction(api.example.kickParticipant);
   const end = useAction(api.example.endRoom);
-  const [token, setToken] =
-    useState<FunctionReturnType<typeof api.example.joinRoom>>();
+  const [{ status, identity }, setConnection] = useState<RoomConnection>({
+    status: "disconnected",
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const active = status !== "disconnected" && status !== "failed";
+
+  useEffect(() => {
+    if (active) return connectToRoom(() => join({ demoKey }), setConnection);
+  }, [active, join, demoKey]);
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -34,34 +47,25 @@ function RoomDashboard() {
     }
   }
 
-  if (!state) return <p>Loading room…</p>;
   return (
     <>
       <section>
         <h2>{state.roomName}</h2>
-        <p>
-          Mint a ten-minute token, then use it with a LiveKit client to join the
-          room. Keep the token private.
-        </p>
+        <p>Join without using your camera or microphone.</p>
+        <p role="status">{statusText[status]}</p>
         <button
-          disabled={busy}
-          onClick={() => run(async () => setToken(await join({})))}
+          onClick={() =>
+            setConnection({
+              status: active ? "disconnected" : "connecting",
+            })
+          }
         >
-          Mint token
+          {active ? "Leave room" : "Join room"}
         </button>
-        {token && (
-          <div className="token-block">
-            <p>
-              Connect URL <code>{token.url}</code>
-            </p>
-            <p>
-              Your identity <code>{token.identity}</code>
-            </p>
-            <details>
-              <summary>Show token</summary>
-              <code>{token.token}</code>
-            </details>
-          </div>
+        {active && identity && (
+          <p>
+            Your identity <code>{identity}</code>
+          </p>
         )}
         {error && (
           <p role="alert">
@@ -86,7 +90,7 @@ function RoomDashboard() {
                 <button
                   className="danger"
                   disabled={busy}
-                  onClick={() => run(() => kick({ identity }))}
+                  onClick={() => run(() => kick({ demoKey, identity }))}
                 >
                   Remove
                 </button>
@@ -100,7 +104,7 @@ function RoomDashboard() {
             disabled={busy}
             onClick={() => {
               if (window.confirm("End the room for everyone?"))
-                void run(() => end({}));
+                void run(() => end({ demoKey }));
             }}
           >
             End room
@@ -126,27 +130,57 @@ function RoomDashboard() {
 }
 
 export default function App() {
+  const [demoKey, setDemoKey] = useState("");
+  const state = useQuery(api.example.watchRoom, demoKey ? { demoKey } : "skip");
+  const checking = Boolean(demoKey) && state === undefined;
   return (
     <main>
       <header>
         <h1>LiveKit demo</h1>
-        <Authenticated>
-          <UserButton />
-        </Authenticated>
+        {demoKey && (
+          <button onClick={() => setDemoKey("")}>
+            {state ? "Close demo" : "Clear key"}
+          </button>
+        )}
       </header>
-      <AuthLoading>
-        <p>Checking your session…</p>
-      </AuthLoading>
-      <Unauthenticated>
-        <p>
-          Sign in to join the shared demo room and follow its activity in
-          Convex.
-        </p>
-        <SignInButton mode="modal" />
-      </Unauthenticated>
-      <Authenticated>
-        <RoomDashboard />
-      </Authenticated>
+      {state ? (
+        <RoomDashboard state={state} demoKey={demoKey} />
+      ) : (
+        <section>
+          <p id="key-help">
+            Enter the demo key configured in Convex. Never enter your LiveKit
+            API secret.
+          </p>
+          <form
+            method="post"
+            autoComplete="off"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const form = event.currentTarget;
+              const key = new FormData(form).get("demoKey");
+              if (typeof key === "string") setDemoKey(key);
+              form.reset();
+            }}
+          >
+            <label htmlFor="demo-key">Demo key</label>
+            <input
+              id="demo-key"
+              name="demoKey"
+              type="password"
+              aria-describedby="key-help"
+              autoComplete="off"
+              required
+              disabled={checking}
+            />
+            <button disabled={checking}>
+              {checking ? "Checking…" : "Open demo"}
+            </button>
+          </form>
+          {state === null && (
+            <p role="alert">The key is invalid or demo access is disabled.</p>
+          )}
+        </section>
+      )}
     </main>
   );
 }

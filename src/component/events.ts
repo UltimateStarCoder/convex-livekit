@@ -119,11 +119,12 @@ async function projectRoomEvent(
   participant: NormalizedEvent["participant"],
 ) {
   const current = await ctx.db
-    .query("rooms")
+    .query("activeRooms")
     .withIndex("by_name", (q) => q.eq("name", room.name))
     .unique();
   if (event === "room_finished") {
-    if (current?.sid === room.sid) await ctx.db.delete("rooms", current._id);
+    if (current?.sid === room.sid)
+      await ctx.db.delete("activeRooms", current._id);
     await clearParticipants(ctx, room.name, room.sid);
     return;
   }
@@ -151,14 +152,14 @@ async function projectRoomEvent(
   }
 
   if (!current) {
-    await ctx.db.insert("rooms", room);
+    await ctx.db.insert("activeRooms", room);
   } else if (current.sid !== room.sid) {
     await clearParticipants(ctx, current.name, current.sid);
-    await ctx.db.replace("rooms", current._id, room);
+    await ctx.db.replace("activeRooms", current._id, room);
   } else {
     // Even an older participant event can change membership. Track the
     // applied event separately from LiveKit's second-resolution timestamp.
-    await ctx.db.patch("rooms", current._id, {
+    await ctx.db.patch("activeRooms", current._id, {
       lastEventId: room.lastEventId,
       ...(room.lastEventAt >= current.lastEventAt
         ? { info: room.info, lastEventAt: room.lastEventAt }
@@ -225,14 +226,20 @@ export function normalizeEvent(input: unknown): NormalizedEvent | null {
   const participant = record(raw.participant);
   const egress = record(raw.egressInfo);
   const ingress = record(raw.ingressInfo);
+  const job = record(raw.job);
+  const jobRoom = record(job.room);
   const payload: NormalizedEvent = {
     eventId,
     event,
     createdAt,
     roomName:
-      text(room.name) ?? text(egress.roomName) ?? text(ingress.roomName),
+      text(room.name) ??
+      text(jobRoom.name) ??
+      text(egress.roomName) ??
+      text(ingress.roomName),
     roomSid:
       text(room.sid) ??
+      text(jobRoom.sid) ??
       text(egress.roomId) ??
       text(record(ingress.state).roomId),
     participantIdentity:
@@ -241,7 +248,8 @@ export function normalizeEvent(input: unknown): NormalizedEvent | null {
     trackSid: text(record(raw.track).sid),
     egressId: text(egress.egressId),
     ingressId: text(ingress.ingressId),
-    jobId: text(record(raw.job).id),
+    jobId: text(job.id),
+    dispatchId: text(job.dispatchId),
   };
 
   const participantEvent =
@@ -327,6 +335,11 @@ function sanitizePermission(input: unknown) {
       ? p.canPublishSources.map(enumValue).filter((x) => x !== undefined)
       : undefined,
     canUpdateMetadata: bool(p.canUpdateMetadata),
+    canSubscribeMetrics: bool(p.canSubscribeMetrics),
+    canManageAgentSession: bool(p.canManageAgentSession),
+    canReceiveSensitiveData: Array.isArray(p.canReceiveSensitiveData)
+      ? p.canReceiveSensitiveData.map(enumValue).filter((x) => x !== undefined)
+      : undefined,
     hidden: bool(p.hidden),
     recorder: bool(p.recorder),
     agent: bool(p.agent),

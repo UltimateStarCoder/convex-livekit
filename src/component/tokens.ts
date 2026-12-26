@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { action, env } from "./_generated/server.js";
 import {
-  agentDispatchValidator,
+  roomConfigValidator,
   signAccessToken,
   videoGrantValidator,
 } from "./lk.js";
@@ -14,8 +14,8 @@ export const mint = action({
     attributes: v.optional(v.record(v.string(), v.string())),
     ttlSeconds: v.optional(v.number()),
     videoGrant: v.optional(videoGrantValidator),
-    agentDispatch: v.optional(v.array(agentDispatchValidator)),
-    roomConfigRoomName: v.optional(v.string()),
+    roomPreset: v.optional(v.string()),
+    roomConfig: v.optional(roomConfigValidator),
   },
   returns: v.object({
     token: v.string(),
@@ -33,10 +33,8 @@ export const mint = action({
       attributes: args.attributes,
       ttlSeconds: args.ttlSeconds ?? 6 * 60 * 60,
       video: args.videoGrant,
-      roomConfig:
-        args.agentDispatch?.length || args.roomConfigRoomName
-          ? { agents: args.agentDispatch, name: args.roomConfigRoomName }
-          : undefined,
+      roomPreset: args.roomPreset,
+      roomConfig: args.roomConfig,
     });
     return { token, expiresAt, identity: args.identity, url: env.LIVEKIT_URL };
   },

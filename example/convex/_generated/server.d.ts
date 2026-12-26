@@ -30,10 +30,10 @@ import type { DataModel } from "./dataModel.js";
 type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
-  readonly CLERK_JWT_ISSUER_DOMAIN: string;
   readonly LIVEKIT_API_KEY: string;
   readonly LIVEKIT_API_SECRET: string;
-  readonly LIVEKIT_DEMO_ADMIN: string | undefined;
+  readonly LIVEKIT_DEMO_ADMIN_KEY: string | undefined;
+  readonly LIVEKIT_DEMO_KEY: string | undefined;
   readonly LIVEKIT_URL: string;
 };
 

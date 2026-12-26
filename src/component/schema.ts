@@ -9,6 +9,9 @@ const participantPermission = v.object({
   canPublishData: v.optional(v.boolean()),
   canPublishSources: v.optional(v.array(enumValue)),
   canUpdateMetadata: v.optional(v.boolean()),
+  canSubscribeMetrics: v.optional(v.boolean()),
+  canManageAgentSession: v.optional(v.boolean()),
+  canReceiveSensitiveData: v.optional(v.array(enumValue)),
   hidden: v.optional(v.boolean()),
   recorder: v.optional(v.boolean()),
   agent: v.optional(v.boolean()),
@@ -63,10 +66,11 @@ export const eventFields = {
   egressId: v.optional(v.string()),
   ingressId: v.optional(v.string()),
   jobId: v.optional(v.string()),
+  dispatchId: v.optional(v.string()),
 };
 
 export default defineSchema({
-  rooms: defineTable(roomFields).index("by_name", ["name"]),
+  activeRooms: defineTable(roomFields).index("by_name", ["name"]),
   // Scope reads and deferred cleanup to a single incarnation of the room.
   participants: defineTable(participantFields).index(
     "by_roomName_and_roomSid_and_identity",

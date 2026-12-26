@@ -11,7 +11,8 @@ type RunActionCtx = Pick<GenericActionCtx<GenericDataModel>, "runAction">;
 
 type MintArgs = FunctionArgs<ComponentApi["tokens"]["mint"]>;
 export type TokenGrant = NonNullable<MintArgs["videoGrant"]>;
-export type AgentDispatchSpec = NonNullable<MintArgs["agentDispatch"]>[number];
+export type RoomConfig = NonNullable<MintArgs["roomConfig"]>;
+export type AgentDispatchSpec = NonNullable<RoomConfig["agents"]>[number];
 export type MintTokenArgs = Omit<MintArgs, "videoGrant"> & {
   grant?: TokenGrant;
 };

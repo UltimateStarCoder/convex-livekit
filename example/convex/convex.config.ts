@@ -7,8 +7,8 @@ const app = defineApp({
     LIVEKIT_URL: v.string(),
     LIVEKIT_API_KEY: v.string(),
     LIVEKIT_API_SECRET: v.string(),
-    CLERK_JWT_ISSUER_DOMAIN: v.string(),
-    LIVEKIT_DEMO_ADMIN: v.optional(v.string()),
+    LIVEKIT_DEMO_KEY: v.optional(v.string()),
+    LIVEKIT_DEMO_ADMIN_KEY: v.optional(v.string()),
   },
 });
 

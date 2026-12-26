@@ -7,8 +7,10 @@
   credentials or exports `registerRoutes`.
 - Return the connection URL with signed tokens, scope RoomService grants and
   reject unauthenticated webhooks.
-- Store event identifiers and timestamps instead of raw webhook bodies. Use Unix
-  milliseconds in the projection and scope cleanup to individual sessions. Use a
-  fresh component instance or migrate existing development data before deploying
-  this schema.
-- Add Clerk sign-in and optional administrator access to the example.
+- Keep active sessions in `activeRooms` and `participants`. Deduplicate signed
+  events, retain identifiers for seven days, and scope cleanup by session.
+- Use LiveKit's `roomConfig.agents` on join tokens. Support room presets, tags,
+  agent dispatch settings, agent job events and explicit participant grants.
+- Test tokens, webhooks and room operations against the official LiveKit SDK and
+  protocol. The browser demo loads the LiveKit client on demand and uses
+  optional demo keys for joining and moderation.

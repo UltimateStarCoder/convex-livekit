@@ -32,6 +32,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           _creationTime: number;
           _id: string;
           createdAt: number;
+          dispatchId?: string;
           egressId?: string;
           event: string;
           eventId: string;
@@ -63,10 +64,13 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           name?: string;
           permission?: {
             agent?: boolean;
+            canManageAgentSession?: boolean;
             canPublish?: boolean;
             canPublishData?: boolean;
             canPublishSources?: Array<number | string>;
+            canReceiveSensitiveData?: Array<number | string>;
             canSubscribe?: boolean;
+            canSubscribeMetrics?: boolean;
             canUpdateMetadata?: boolean;
             hidden?: boolean;
             recorder?: boolean;
@@ -94,10 +98,13 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           name?: string;
           permission?: {
             agent?: boolean;
+            canManageAgentSession?: boolean;
             canPublish?: boolean;
             canPublishData?: boolean;
             canPublishSources?: Array<number | string>;
+            canReceiveSensitiveData?: Array<number | string>;
             canSubscribe?: boolean;
+            canSubscribeMetrics?: boolean;
             canUpdateMetadata?: boolean;
             hidden?: boolean;
             recorder?: boolean;
@@ -137,9 +144,15 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           metadata?: string;
           name?: string;
           permission?: {
+            canManageAgentSession?: boolean;
             canPublish?: boolean;
             canPublishData?: boolean;
+            canPublishSources?: Array<
+              "CAMERA" | "MICROPHONE" | "SCREEN_SHARE" | "SCREEN_SHARE_AUDIO"
+            >;
+            canReceiveSensitiveData?: Array<"SC_CALL_INPUT">;
             canSubscribe?: boolean;
+            canSubscribeMetrics?: boolean;
             canUpdateMetadata?: boolean;
             hidden?: boolean;
           };
@@ -154,11 +167,21 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "action",
         "internal",
         {
+          agents?: Array<{
+            agentName: string;
+            attributes?: Record<string, string>;
+            deployment?: string;
+            metadata?: string;
+            restartPolicy?: "JRP_ON_FAILURE" | "JRP_NEVER";
+            threadId?: string;
+          }>;
           departureTimeout?: number;
           emptyTimeout?: number;
           maxParticipants?: number;
           metadata?: string;
           name: string;
+          roomPreset?: string;
+          tags?: Record<string, string>;
         },
         { name: string; sid: string },
         Name
@@ -264,12 +287,27 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "action",
         "internal",
         {
-          agentDispatch?: Array<{ agentName: string; metadata?: string }>;
           attributes?: Record<string, string>;
           identity: string;
           metadata?: string;
           name?: string;
-          roomConfigRoomName?: string;
+          roomConfig?: {
+            agents?: Array<{
+              agentName: string;
+              attributes?: Record<string, string>;
+              deployment?: string;
+              metadata?: string;
+              restartPolicy?: "JRP_ON_FAILURE" | "JRP_NEVER";
+              threadId?: string;
+            }>;
+            departureTimeout?: number;
+            emptyTimeout?: number;
+            maxParticipants?: number;
+            metadata?: string;
+            name?: string;
+            tags?: Record<string, string>;
+          };
+          roomPreset?: string;
           ttlSeconds?: number;
           videoGrant?: {
             agent?: boolean;
@@ -279,6 +317,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
             canPublishSources?: Array<
               "camera" | "microphone" | "screen_share" | "screen_share_audio"
             >;
+            canReceiveSensitiveData?: Array<"call_input">;
             canSubscribe?: boolean;
             canSubscribeMetrics?: boolean;
             canUpdateOwnMetadata?: boolean;

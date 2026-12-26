@@ -114,6 +114,28 @@ is the token expiration in Unix seconds. Subscribe with
 `convex-livekit/react` entry point also exports `useLiveKitRoom` for apps with
 separate room and participant queries.
 
+## Dispatch a LiveKit agent
+
+For a new room, pass LiveKit's `roomConfig` on the join token. Choose the agent
+and dispatch settings on the server. The agent must already be running and
+registered with LiveKit under the specified name.
+
+```ts
+return livekit.mintToken(ctx, {
+  identity: user.tokenIdentifier,
+  grant: { roomJoin: true, room: roomName },
+  roomConfig: {
+    emptyTimeout: 120,
+    agents: [{ agentName: "support", attributes: { language: "en" } }],
+  },
+});
+```
+
+You can also pass `agents` directly to `createRoom`. Both paths support room
+presets, tags and timeouts. `listEvents(ctx, { roomName })` includes the job and
+dispatch IDs from agent start and end webhooks. Dispatch metadata is visible to
+anyone holding the token. Keep secrets out of it.
+
 ## Server API
 
 Call these methods on the `LiveKit` instance. The first argument is the Convex
@@ -133,6 +155,10 @@ users.
 - `updateParticipant` replaces the permission set when `permission` is provided.
   Include all permissions the participant should retain. Omit `permission` for a
   metadata-only change.
+- Token grants use LiveKit's lowercase names such as `"microphone"` and
+  `"call_input"`. Participant updates use protobuf names such as `"MICROPHONE"`
+  and `"SC_CALL_INPUT"`. Access to sensitive call input is opt-in. Only grant it
+  to a trusted participant that needs it.
 - `healthCheck` lists rooms on the LiveKit server. `reconcileRooms` checks local
   sessions in batches and prunes missing ones. Schedule it from an internal
   action if you need periodic recovery from missed room closures.
@@ -165,10 +191,12 @@ TypeScript 6 compatibility package supports tools that use its JavaScript API.
 The lint plugin override keeps its parser and utilities aligned with
 `typescript-eslint`.
 
-The [example setup guide](example/README.md) covers Clerk login, developer
-credentials and optional moderation. Clerk is used only by the demo.
-`npm run build:codegen` regenerates the component API and builds the library.
-`npm run test:e2e` pushes the example to your selected development deployment.
+The [example setup guide](example/README.md) covers developer credentials,
+joining a room with the LiveKit browser SDK and optional moderation. The demo's
+access keys are separate from the component. The component has no dependency on
+a specific auth provider or the browser SDK. `npm run build:codegen` regenerates
+the component API and builds the library. `npm run test:e2e` pushes the example
+to your selected development deployment.
 
 To test a consuming app, register `convex-livekit/test` with `convex-test`
 0.0.76 or later. See [the named component test](src/client/index.test.ts) and

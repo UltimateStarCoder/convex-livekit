@@ -1,4 +1,6 @@
+import { RoomConfiguration } from "@livekit/protocol";
 import { jwtVerify } from "jose";
+import { TokenVerifier } from "livekit-server-sdk";
 import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api.js";
 import { initConvexTest, testEnv } from "./setup.test.js";
@@ -38,21 +40,56 @@ describe("tokens.mint", () => {
         canPublishSources: ["microphone"],
       },
     });
+    expect(payload.video).not.toHaveProperty("canReceiveSensitiveData");
   });
 
-  test("includes agent dispatch when provided", async () => {
+  test("the official SDK accepts grants and agent dispatch on a join token", async () => {
     const t = initConvexTest();
+    const roomConfig = {
+      emptyTimeout: 120,
+      tags: { tier: "pro" },
+      agents: [
+        {
+          agentName: "support-bot",
+          metadata: "tier=pro",
+          attributes: { language: "en" },
+          threadId: "thread-1",
+          deployment: "dev",
+          restartPolicy: "JRP_NEVER" as const,
+        },
+      ],
+    };
     const result = await t.action(api.tokens.mint, {
       identity: "bob",
-      videoGrant: { room: "support", roomJoin: true },
-      agentDispatch: [{ agentName: "support-bot", metadata: "tier=pro" }],
+      videoGrant: {
+        room: "support",
+        roomJoin: true,
+        canManageAgentSession: true,
+        canReceiveSensitiveData: ["call_input"],
+      },
+      roomPreset: "customer-support",
+      roomConfig,
     });
-    const { payload } = await jwtVerify(result.token, secret, {
-      issuer: testEnv.LIVEKIT_API_KEY,
+    const verifier = new TokenVerifier(
+      testEnv.LIVEKIT_API_KEY,
+      testEnv.LIVEKIT_API_SECRET,
+    );
+    const claims = await verifier.verify(result.token);
+    expect(claims).toMatchObject({
+      sub: "bob",
+      video: {
+        room: "support",
+        roomJoin: true,
+        canManageAgentSession: true,
+        canReceiveSensitiveData: ["call_input"],
+      },
+      roomPreset: "customer-support",
     });
-    expect(payload.roomConfig).toEqual({
-      agents: [{ agentName: "support-bot", metadata: "tier=pro" }],
-    });
+    expect(
+      RoomConfiguration.fromJsonString(
+        JSON.stringify(claims.roomConfig),
+      ).toJson(),
+    ).toEqual(roomConfig);
   });
 
   test.each([0, -1, 0.5, Infinity, NaN])(

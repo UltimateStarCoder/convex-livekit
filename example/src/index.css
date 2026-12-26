@@ -14,8 +14,7 @@ a {
   color: light-dark(#3843c1, #a6b7ff);
 }
 
-main > button,
-section button {
+button {
   border-radius: 6px;
   border: none;
   padding: 0.55em 1em;
@@ -26,7 +25,15 @@ section button {
   cursor: pointer;
 }
 
-main > button:hover,
-section button:hover {
+button:hover {
   filter: brightness(1.15);
+}
+
+input {
+  font: inherit;
+  padding: 0.5em 0.75em;
+  border-radius: 6px;
+  border: 1px solid rgb(128 128 128 / 60%);
+  box-sizing: border-box;
+  max-width: 100%;
 }
