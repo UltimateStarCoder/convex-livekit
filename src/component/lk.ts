@@ -153,8 +153,17 @@ export async function verifyWebhook(
 }
 
 export function encodeBase64(bytes: Uint8Array): string {
+  // Bound the argument count even for large data packets. Encode once so
+  // padding is only added at the end of the complete message.
+  const chunkSize = 8192;
+  if (bytes.length <= chunkSize) {
+    return btoa(Reflect.apply(String.fromCharCode, undefined, bytes));
+  }
   let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, i + chunkSize);
+    binary += Reflect.apply(String.fromCharCode, undefined, chunk);
+  }
   return btoa(binary);
 }
 
@@ -287,15 +296,48 @@ const mapFields = new Set([
   "attributesToHeaders",
   "midToTrackId",
 ]);
+
+// Only an underscore followed by a lowercase ASCII letter changes the key.
+// Keep digits, uppercase letters, and trailing underscores intact.
+function camelCaseField(field: string, firstUnderscore: number) {
+  let start = 0;
+  let result = "";
+  for (let i = firstUnderscore; i !== -1; i = field.indexOf("_", i + 1)) {
+    const code = field.charCodeAt(i + 1);
+    if (code >= 97 && code <= 122) {
+      result += field.slice(start, i) + String.fromCharCode(code - 32);
+      start = i + 2;
+    }
+  }
+  return start === 0 ? field : result + field.slice(start);
+}
+
 function protobufJson(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(protobufJson);
-  if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([field, child]) => {
-      const key = field.replace(/_([a-z])/g, (_, letter: string) =>
-        letter.toUpperCase(),
-      );
-      return [key, mapFields.has(key) ? child : protobufJson(child)];
-    }),
-  );
+  // Participant and track lists repeat the same field names hundreds of
+  // times. Share conversions only within this single response.
+  const fieldNames: Record<string, string> = Object.create(null);
+
+  function convert(item: unknown): unknown {
+    if (!item || typeof item !== "object") return item;
+    if (Array.isArray(item)) return item.map(convert);
+
+    const source = item as Record<string, unknown>;
+    const result: Record<string, unknown> = {};
+    for (const field in source) {
+      if (!Object.hasOwn(source, field)) continue;
+      const first = field.indexOf("_");
+      const key =
+        first < 0
+          ? field
+          : (fieldNames[field] ??= camelCaseField(field, first));
+      const child = source[field];
+      result[key] =
+        child && typeof child === "object" && !mapFields.has(key)
+          ? convert(child)
+          : child;
+    }
+    return result;
+  }
+
+  return convert(value);
 }
