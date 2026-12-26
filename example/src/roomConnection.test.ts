@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { ConnectionState, DisconnectReason, RoomEvent } from "livekit-client";
+import { ConnectionState, DisconnectReason, RoomEvent } from "./livekit";
 import { connectToRoom } from "./roomConnection";
 
 const room = vi.hoisted(() => ({
@@ -13,9 +13,9 @@ const room = vi.hoisted(() => ({
   >(),
 }));
 
-vi.mock("livekit-client", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("livekit-client")>()),
-  Room: class {
+vi.mock("livekit-client/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("livekit-client/core")>()),
+  CoreRoom: class {
     connect = room.connect;
     dispose = room.dispose;
     on = room.on;

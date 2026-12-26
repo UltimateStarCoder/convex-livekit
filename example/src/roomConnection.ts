@@ -1,4 +1,4 @@
-import type { Room } from "livekit-client";
+import type { CoreRoom } from "./livekit";
 
 export type RoomConnection = {
   status:
@@ -11,7 +11,7 @@ export function connectToRoom(
   join: () => Promise<{ url: string; token: string; identity: string }>,
   update: (connection: RoomConnection) => void,
 ) {
-  let room: Room | undefined;
+  let room: CoreRoom | undefined;
   let cancelled = false;
 
   function leave() {
@@ -24,12 +24,12 @@ export function connectToRoom(
 
   async function connect() {
     const [
-      { Room, RoomEvent, ConnectionState, DisconnectReason },
+      { CoreRoom, RoomEvent, ConnectionState, DisconnectReason },
       { url, token, identity },
-    ] = await Promise.all([import("livekit-client"), join()]);
+    ] = await Promise.all([import("./livekit"), join()]);
     if (cancelled) return;
 
-    room = new Room();
+    room = new CoreRoom();
     let joined = false;
     room.on(RoomEvent.ConnectionStateChanged, (state) => {
       // The SDK follows Disconnected with a reason on the dedicated event.

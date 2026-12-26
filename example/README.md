@@ -42,6 +42,11 @@ connects directly from the browser. The demo uses no camera or microphone and
 doesn't subscribe to remote tracks. Choose **Leave room** to disconnect while
 watching the dashboard. **Close demo** disconnects and clears the demo key.
 
+The demo loads LiveKit's experimental `livekit-client/core` entry and
+`webrtc-adapter` on the first join. Use a modern browser with WebRTC, `WeakRef`,
+and `Object.hasOwn`. When extending the demo, add the features you need in
+`src/livekit.ts` so the browser loads only one copy of the SDK.
+
 The connection status comes from the SDK. Participants and recent events update
 when Convex receives LiveKit webhooks. If you're connected but don't see
 yourself in the list, check the webhook configuration.
