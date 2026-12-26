@@ -10,6 +10,14 @@ afterEach(() => {
 });
 
 const room = { sid: "RM_1", name: "studio" };
+async function runRefreshes(t: ReturnType<typeof initConvexTest>) {
+  // Advance the queue without jumping to Workpool's future watchdog timer
+  // and making the snapshots expire while a participant read is in flight.
+  for (let i = 0; i < 20; i++) {
+    await vi.advanceTimersByTimeAsync(100);
+    await t.finishInProgressScheduledFunctions();
+  }
+}
 const options = { numItems: 1, cursor: null };
 test("cursor pagination preserves ordering and scope across all four projections", async () => {
   const t = initConvexTest();
@@ -102,7 +110,7 @@ test("opt-in sync repairs missed room and membership changes without synthetic e
   vi.stubGlobal("fetch", fetch);
   const tick = async () => {
     await t.action(internal.sync.tick);
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await runRefreshes(t);
   };
   await tick();
   expect(fetch).not.toHaveBeenCalled();
@@ -126,8 +134,161 @@ test("opt-in sync repairs missed room and membership changes without synthetic e
   expect(await t.query(api.events.list, {})).toEqual([]);
 });
 
+test("the recovery pool processes more than a batch of active rooms with at most four concurrent reads", async () => {
+  vi.useFakeTimers();
+  const t = initConvexTest();
+  const rooms = Array.from({ length: 29 }, (_, i) => ({
+    name: "room-" + i,
+    sid: "RM_" + i,
+  }));
+  let pending = 0;
+  let peak = 0;
+  const seen = new Set<string>();
+  const fetch = vi.fn(async (url: string, request: RequestInit) => {
+    if (url.endsWith("/ListRooms")) return Response.json({ rooms });
+    expect(url.endsWith("/ListParticipants")).toBe(true);
+    const { room } = JSON.parse(String(request.body));
+    seen.add(room);
+    pending++;
+    peak = Math.max(peak, pending);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    pending--;
+    return Response.json({ participants: [] });
+  });
+  vi.stubGlobal("fetch", fetch);
+  await t.mutation(api.settings.configure, { autoReconcile: true });
+  await t.action(internal.sync.tick);
+  await vi.advanceTimersByTimeAsync(3000);
+  await runRefreshes(t);
+  expect(seen.size).toBe(rooms.length);
+  expect(peak).toBe(4);
+  expect(await t.query(api.rooms.list, { limit: 50 })).toHaveLength(
+    rooms.length,
+  );
+  expect(await t.query(api.events.list, {})).toEqual([]);
+});
+
+test("disabling reconciliation skips queued room reads and an expired snapshot", async () => {
+  vi.useFakeTimers();
+  const t = initConvexTest();
+  const fetch = vi.fn(async () => Response.json({ rooms: [room] }));
+  vi.stubGlobal("fetch", fetch);
+  await t.mutation(api.settings.configure, { autoReconcile: true });
+  await t.action(internal.sync.tick);
+  await t.mutation(api.settings.configure, { autoReconcile: false });
+  await runRefreshes(t);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await t.mutation(api.settings.configure, { autoReconcile: true });
+  const snapshot = normalizeEvent({
+    room,
+    event: "room_started",
+    id: "stale",
+    createdAt: Math.floor(Date.now() / 1000) - 601,
+  })!.room!;
+  await t.action(internal.sync.refresh, { snapshot });
+  expect(await t.query(api.rooms.get, { name: room.name })).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+test.each([0, 30])(
+  "a queued snapshot cannot overwrite a webhook received during the wait (event delayed %i seconds)",
+  async (delay) => {
+    vi.useFakeTimers();
+    const t = initConvexTest();
+    const observed = Math.floor(Date.now() / 1000);
+    let metadata = "old";
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith("/ListRooms")
+        ? Response.json({ rooms: [{ ...room, metadata }] })
+        : Response.json({ participants: [] }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    await t.mutation(api.settings.configure, { autoReconcile: true });
+    await t.action(internal.sync.tick);
+    const payload = normalizeEvent({
+      room: { ...room, metadata: "new" },
+      event: "participant_joined",
+      id: "joined",
+      createdAt: observed - delay,
+      participant: { identity: "alice", sid: "PA1" },
+    })!;
+    await t.mutation(internal.events.handleEvent, { payload });
+    await runRefreshes(t);
+    expect(
+      (await t.query(api.rooms.get, { name: room.name }))?.info.metadata,
+    ).toBe("new");
+    vi.advanceTimersByTime(610000);
+    metadata = "next";
+    await t.action(internal.sync.tick);
+    await runRefreshes(t);
+    expect(
+      (await t.query(api.rooms.get, { name: room.name }))?.info.metadata,
+    ).toBe("next");
+  },
+);
+
+test("membership cleanup spans pages, preserves live members and respects opt-out", async () => {
+  vi.useFakeTimers();
+  const t = initConvexTest();
+  await t.mutation(api.settings.configure, { autoReconcile: true });
+  const now = Math.floor(Date.now() / 1000);
+  const payload = normalizeEvent({
+    room,
+    id: "start",
+    event: "room_started",
+    createdAt: now,
+  })!;
+  await t.mutation(internal.events.handleEvent, { payload });
+  await t.run(async (ctx) => {
+    for (let i = 0; i < 207; i++) {
+      await ctx.db.insert("participants", {
+        identity: "user-" + i,
+        sid: "PA" + i,
+        roomName: room.name,
+        roomSid: room.sid,
+        joinedAt: now * 1000,
+        lastEventAt: now * 1000,
+      });
+    }
+  });
+  vi.advanceTimersByTime(120000);
+  const version = { ...room, revision: "start", observedAt: Date.now() };
+  const missing = await t.query(internal.sync.members, {
+    ...version,
+    after: "",
+  });
+  expect(missing).toHaveLength(100);
+  const stale = await t.query(internal.rooms.roomSessions, { after: "" });
+  await t.mutation(api.settings.configure, { autoReconcile: false });
+  await t.mutation(internal.sync.removeMissing, { ...version, missing });
+  expect(
+    await t.mutation(internal.rooms.pruneRooms, { stale, before: Date.now() }),
+  ).toBe(0);
+  const count = () =>
+    t.run(async (ctx) => (await ctx.db.query("participants").take(208)).length);
+  expect(await count()).toBe(207);
+  await t.mutation(api.settings.configure, { autoReconcile: true });
+  vi.advanceTimersByTime(610000);
+  await t.mutation(internal.sync.removeMissing, { ...version, missing });
+  expect(await count()).toBe(207);
+  vi.stubGlobal("fetch", async () =>
+    Response.json({ participants: [{ identity: "user-200", sid: "PA200" }] }),
+  );
+  const snapshot = normalizeEvent({
+    room,
+    id: "sync:" + room.sid,
+    event: "room_started",
+    createdAt: Math.floor(Date.now() / 1000),
+  })!.room!;
+  await t.action(internal.sync.refresh, { snapshot });
+  expect(
+    await t.query(api.participants.list, { roomName: room.name }),
+  ).toMatchObject([{ identity: "user-200" }]);
+});
+
 test("a delayed snapshot cannot remove a participant after a newer webhook", async () => {
   const t = initConvexTest();
+  await t.mutation(api.settings.configure, { autoReconcile: true });
   for (const identity of ["a", "b"]) {
     const payload = normalizeEvent({
       room,
@@ -138,12 +299,14 @@ test("a delayed snapshot cannot remove a participant after a newer webhook", asy
     })!;
     await t.mutation(internal.events.handleEvent, { payload });
   }
+  const missing = (
+    await t.query(api.participants.list, { roomName: room.name })
+  ).map(({ _id, identity, sid }) => ({ _id, identity, sid }));
   await t.mutation(internal.sync.removeMissing, {
     ...room,
     revision: "a",
-    after: "",
-    before: Date.now(),
-    liveSids: [],
+    observedAt: Date.now(),
+    missing,
   });
   expect(
     await t.query(api.participants.list, { roomName: room.name }),

@@ -8,6 +8,12 @@ media state through reactive queries. The component runs in the default Convex
 runtime with `jose` and LiveKit's server APIs. Your app owns user authentication
 and decides who can enter, observe, or moderate each room.
 
+The component uses Convex File Storage, HTTP actions, reactive queries and
+scheduled mutations. Each installation also includes a private
+[Workpool](https://www.convex.dev/components/workpool) for
+[optional room recovery](docs/maintenance.md#recovery-behavior). The app only
+needs to mount `convexLivekit`.
+
 ## Install
 
 Use Convex 1.52 or later in the 1.x series. Before publication, run
@@ -58,9 +64,9 @@ export default app;
 Run `npx convex dev` in your app to install the component and generate bindings.
 Configure [LiveKit webhooks](https://docs.livekit.io/home/server/webhooks/) to
 POST to `https://<your-deployment>.convex.site/livekit/webhook` using the same
-API key. The component defines `/webhook` and Convex supplies the prefix. Omit
-`httpPrefix` if you only use token or RoomService actions. Reactive room state
-requires webhook delivery.
+API key. The component defines `/webhook` and private `/recordings/` routes.
+Convex supplies the prefix. Omit `httpPrefix` if you only use token or
+RoomService actions. Reactive room state requires webhook delivery.
 
 ## Issue a join token
 
@@ -136,6 +142,26 @@ You can also pass `agents` directly to `createRoom`. Both paths support room
 presets, tags and timeouts. `listEvents(ctx, { roomName })` includes the job and
 dispatch IDs from agent start and end webhooks. Dispatch metadata is visible to
 anyone holding the token. Keep secrets out of it.
+
+## Record directly to Convex
+
+Use [automatic cloud recording](docs/media.md#automatic-recording-to-convex) for
+a new room after checking permissions and consent. LiveKit encodes the room and
+sends an HLS playlist and its segments directly to Convex File Storage. No
+separate storage account or always-on recorder is needed.
+
+```ts
+// In a trusted Convex action after the app has verified consent.
+const { name, sid, recordingId } = await livekit.createRecordedRoom(ctx, {
+  name: crypto.randomUUID(),
+  consentConfirmed: true,
+  retentionDays: 7,
+});
+```
+
+Store the recording ID with the owner and room SID. Use `getRecording` or
+`paginateRecordings` to watch status. Authorize playback before requesting a
+short-lived URL with `getRecordingPlayback`. Ordinary rooms keep recording off.
 
 ## Server API
 

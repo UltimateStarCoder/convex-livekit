@@ -34,6 +34,9 @@ type Env = {
   readonly LIVEKIT_API_SECRET: string;
   readonly LIVEKIT_DEMO_ADMIN_KEY: string | undefined;
   readonly LIVEKIT_DEMO_KEY: string | undefined;
+  readonly LIVEKIT_S3_ACCESS_KEY: string | undefined;
+  readonly LIVEKIT_S3_SECRET: string | undefined;
+  readonly LIVEKIT_S3_SESSION_TOKEN: string | undefined;
   readonly LIVEKIT_URL: string;
 };
 

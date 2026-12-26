@@ -3,9 +3,13 @@ import { internal } from "./_generated/api.js";
 import { env, httpAction } from "./_generated/server.js";
 import { normalizeEvent } from "./events.js";
 import { verifyWebhook } from "./lk.js";
+import { download, upload } from "./recordingHttp.js";
 
 const http = httpRouter();
 const MAX_WEBHOOK_BYTES = 256 * 1024;
+
+http.route({ pathPrefix: "/recordings/", method: "PUT", handler: upload });
+http.route({ pathPrefix: "/recordings/", method: "GET", handler: download });
 
 http.route({
   path: "/webhook",

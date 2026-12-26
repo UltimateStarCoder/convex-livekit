@@ -9,6 +9,7 @@
  */
 
 import type * as example from "../example.js";
+import type * as liveTest from "../liveTest.js";
 import type * as maintenance from "../maintenance.js";
 
 import type {
@@ -19,6 +20,7 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   example: typeof example;
+  liveTest: typeof liveTest;
   maintenance: typeof maintenance;
 }>;
 

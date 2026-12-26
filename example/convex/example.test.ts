@@ -4,7 +4,7 @@ import { LiveKit } from "convex-livekit";
 import component from "convex-livekit/test";
 import { decodeJwt } from "jose";
 import { afterEach, expect, test, vi } from "vitest";
-import { api } from "./_generated/api.js";
+import { api, internal } from "./_generated/api.js";
 import schema from "./schema.js";
 
 const modules = import.meta.glob(["./**/*.*s", "!./**/*.test.ts"]);
@@ -23,6 +23,95 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+const testRoom = "convex-livekit-test-dde57549-8fb9-4556-8257-697ca745bed7";
+test("recording cleanup rejects unrelated files and is safe to run again", async () => {
+  const t = initConvexTest();
+  const runId = testRoom.slice(-36);
+  const storageId = await t.run(async (ctx) =>
+    ctx.storage.store(new Blob(["clip"], { type: "video/mp4; test=" + runId })),
+  );
+  await expect(
+    t.mutation(internal.liveTest.removeClip, {
+      runId: "ed423bd8-427d-4da8-b078-7d384cfc8099",
+      storageId,
+    }),
+  ).rejects.toThrow("Unrelated file");
+  expect(
+    await t.mutation(internal.liveTest.removeClip, { runId }),
+  ).toMatchObject({ size: 4, sha256: expect.any(String) });
+  expect(
+    await t.mutation(internal.liveTest.removeClip, { runId, storageId }),
+  ).toBeNull();
+});
+
+const mockRelay = (url: string) => {
+  vi.spyOn(LiveKit.prototype, "getLiveParticipant").mockResolvedValue({
+    sid: "PA_test",
+    identity: "synthetic-source",
+    tracks: [
+      { sid: "TR_v", mimeType: "video/VP8" },
+      { sid: "TR_a", mimeType: "audio/opus" },
+    ],
+  });
+  const ingress = {
+    kind: "ingress" as const,
+    id: "IN_test",
+    status: "ENDPOINT_INACTIVE",
+  };
+  vi.spyOn(LiveKit.prototype, "createIngress").mockResolvedValue({
+    ...ingress,
+    url,
+    streamKey: "dummy-stream-key",
+  });
+  return {
+    start: vi
+      .spyOn(LiveKit.prototype, "startTrackCompositeEgress")
+      .mockResolvedValue({
+        kind: "egress",
+        id: "EG_test",
+        status: "EGRESS_STARTING",
+      }),
+    cleanup: vi
+      .spyOn(LiveKit.prototype, "deleteIngress")
+      .mockResolvedValue(ingress),
+  };
+};
+
+test("the internal relay isolates synthetic tracks and keeps stream keys server-side", async () => {
+  const t = initConvexTest();
+  const { start } = mockRelay("rtmps://relay.invalid/input/");
+  await expect(
+    t.action(internal.liveTest.relay, { roomName: "demo-room" }),
+  ).rejects.toThrow("synthetic test room");
+  expect(LiveKit.prototype.getLiveParticipant).not.toHaveBeenCalled();
+  expect(
+    await t.action(internal.liveTest.relay, { roomName: testRoom }),
+  ).toEqual({ ingressId: "IN_test", egressId: "EG_test" });
+  expect(start).toHaveBeenCalledWith(expect.anything(), {
+    roomName: testRoom,
+    audioTrackId: "TR_a",
+    videoTrackId: "TR_v",
+    streamUrls: ["rtmps://relay.invalid/input/dummy-stream-key"],
+  });
+});
+
+test.each(["rtmp://relay.invalid/input", "rtmps://relay.invalid/input"])(
+  "a failed relay at %s removes only the endpoint it just created",
+  async (url) => {
+    const t = initConvexTest();
+    const { start, cleanup } = mockRelay(url);
+    start.mockRejectedValue(new Error("Egress unavailable"));
+    const secure = url.startsWith("rtmps:");
+    await expect(
+      t.action(internal.liveTest.relay, { roomName: testRoom }),
+    ).rejects.toThrow(secure ? "Egress unavailable" : "secure LiveKit RTMPS");
+    expect(start).toHaveBeenCalledTimes(secure ? 1 : 0);
+    expect(cleanup).toHaveBeenCalledWith(expect.anything(), {
+      ingressId: "IN_test",
+    });
+  },
+);
 
 test.each(["", "wrong", "demo-member-for-tests"])(
   "a disabled demo denies access with %j",

@@ -46,5 +46,16 @@ The connection status comes from the SDK. Participants and recent events update
 when Convex receives LiveKit webhooks. If you're connected but don't see
 yourself in the list, check the webhook configuration.
 
+LiveKit handles transient signaling and media reconnects on the existing room.
+The demo issues a fresh identity only when you choose **Join room**. A moderator
+removal, room closure or exhausted connection retry ends the attempt.
+
+For a network where direct media routes are unreliable, try setting
+`VITE_LIVEKIT_RELAY_ONLY=true` in the example's local Vite environment and
+restart the frontend. This requests relay-only ICE through LiveKit's TURN
+servers. It requires a working TURN route and can increase latency. Leave it
+unset for automatic transport selection. This setting affects only the browser
+demo. A host app configures its own LiveKit SDK.
+
 To try moderation, open the demo in a second tab with the admin key. Use
 **Remove** to disconnect one participant or **End room** to disconnect everyone.

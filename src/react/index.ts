@@ -85,6 +85,14 @@ export function useLiveKitMediaSessions<Query extends PaginatedQueryReference>(
   return { ...page, mediaSessions: page.results };
 }
 
+/** Subscribe to recording metadata without minting playback URLs. */
+export function useLiveKitRecordings<Query extends PaginatedQueryReference>(
+  ...args: PageArgs<Query>
+) {
+  const page = usePage(...args);
+  return { ...page, recordings: page.results };
+}
+
 /** Call the authorized join action on demand. The hook never stores its token. */
 export function useLiveKitJoin<
   Action extends FunctionReference<

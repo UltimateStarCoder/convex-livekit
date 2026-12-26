@@ -226,6 +226,98 @@ describe("webhook normalization and retention", () => {
 });
 
 describe("session-aware cleanup", () => {
+  test.each(["participant_left", "participant_connection_aborted"])(
+    "a delayed same-second join followed by %s cannot displace a newer connection",
+    async (terminalEvent) => {
+      const t = initConvexTest();
+      const room = { name: "demo", sid: "RM_1", creationTime: 90 };
+      const old = { identity: "alice", sid: "PA_1", joinedAt: 100 };
+      const current = { ...old, sid: "PA_2" };
+      for (const [participant, createdAt] of [
+        [current, 103],
+        [old, 101],
+      ] as const) {
+        await t.mutation(internal.events.handleEvent, {
+          payload: makeEvent("participant_joined", {
+            room,
+            participant,
+            createdAt,
+          }),
+        });
+      }
+      await t.mutation(internal.events.handleEvent, {
+        payload: makeEvent(terminalEvent, {
+          room,
+          participant: old,
+          createdAt: 104,
+        }),
+      });
+      expect(
+        await t.query(api.participants.list, { roomName: room.name }),
+      ).toMatchObject([{ sid: "PA_2", joinedAt: 100000, lastEventAt: 103000 }]);
+      expect(
+        await t.query(api.events.list, { roomName: room.name }),
+      ).toHaveLength(3);
+    },
+  );
+
+  test("fresh join times outrank event delivery, while older updates cannot roll back a session", async () => {
+    const t = initConvexTest();
+    const room = { name: "demo", sid: "RM_1" };
+    const join = async (
+      sid: string,
+      joinedAtMs: number,
+      createdAt: number,
+      name: string,
+    ) =>
+      t.mutation(internal.events.handleEvent, {
+        payload: makeEvent("participant_joined", {
+          room,
+          createdAt,
+          participant: { identity: "alice", sid, joinedAtMs, name },
+        }),
+      });
+    await join("PA_1", 100100, 105, "first");
+    await join("PA_2", 100900, 103, "second");
+    await join("PA_1", 100100, 106, "late");
+    await join("PA_2", 100900, 102, "stale");
+    const list = () => t.query(api.participants.list, { roomName: room.name });
+    expect(await list()).toMatchObject([
+      { sid: "PA_2", name: "second", joinedAt: 100900, lastEventAt: 103000 },
+    ]);
+    await join("PA_3", 100900, 107, "third");
+    expect(await list()).toMatchObject([{ sid: "PA_3", name: "third" }]);
+  });
+
+  test("a join for a provably newer room can arrive before its room_started webhook", async () => {
+    const t = initConvexTest();
+    const old = { name: "demo", sid: "RM_1", creationTimeMs: "100100" };
+    const room = { ...old, sid: "RM_2", creationTimeMs: "100900" };
+    const participant = { identity: "alice", sid: "PA_2" };
+    const send = (event: string, data: Record<string, unknown>) =>
+      t.mutation(internal.events.handleEvent, {
+        payload: makeEvent(event, { createdAt: 100, ...data }),
+      });
+    await send("room_started", { room: old });
+    await send("participant_joined", {
+      room: { ...room, numParticipants: 1 },
+      participant,
+    });
+    await send("room_started", { room: { ...room, numParticipants: 0 } });
+    await send("participant_joined", {
+      room: old,
+      participant: { ...participant, sid: "PA_1" },
+    });
+    await send("room_finished", { room: old });
+    expect(
+      await t.query(api.participants.list, { roomName: room.name }),
+    ).toMatchObject([participant]);
+    expect(await t.query(api.rooms.get, { name: room.name })).toMatchObject({
+      sid: room.sid,
+      info: { numParticipants: 1 },
+    });
+  });
+
   test("delayed leaves, aborts and room finishes cannot remove rejoined participants", async () => {
     const t = initConvexTest();
     const room = { name: "demo", sid: "RM_2" };

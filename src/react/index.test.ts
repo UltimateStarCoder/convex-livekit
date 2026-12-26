@@ -12,6 +12,7 @@ import {
   useLiveKitJoin,
   useLiveKitMediaSessions,
   useLiveKitParticipants,
+  useLiveKitRecordings,
   useLiveKitRoom,
   useLiveKitRooms,
 } from "./index.js";
@@ -107,6 +108,26 @@ test("skip reaches Convex, and invalid page sizes fail before subscribing", () =
     );
   }
   expect(hooks.usePaginatedQuery).toHaveBeenCalledOnce();
+});
+
+test("recording subscriptions return only the authorized app projection", () => {
+  const recordingQuery = makeFunctionReference<
+    "query",
+    Page & { roomName: string },
+    PaginationResult<{ status: string; bytes: number }>
+  >("calls:recordings");
+  const row = { status: "ready", bytes: 1024 };
+  hooks.usePaginatedQuery.mockReturnValueOnce({ results: [row] });
+  function List() {
+    const { recordings } = useLiveKitRecordings(recordingQuery, {
+      roomName: "studio",
+    });
+    expectTypeOf(recordings).toEqualTypeOf<(typeof row)[]>();
+    expect(recordings).toEqual([row]);
+    return null;
+  }
+  renderToStaticMarkup(createElement(List));
+  expect(hooks.useAction).not.toHaveBeenCalled();
 });
 
 test("room subscriptions stay reactive without minting join tokens on render", () => {

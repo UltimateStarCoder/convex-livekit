@@ -71,6 +71,37 @@ export class LiveKit {
     return ctx.runAction(this.api.rooms.createRoom, args);
   }
 
+  /** Create a new room with automatic cloud recording after authorizing consent. */
+  createRecordedRoom(
+    ctx: RunActionCtx,
+    args: FunctionArgs<ComponentApi["recordings"]["createRoom"]>,
+  ) {
+    return ctx.runAction(this.api.recordings.createRoom, args);
+  }
+
+  getRecording(ctx: RunQueryCtx, recordingId: string) {
+    return ctx.runQuery(this.api.recordings.get, { recordingId });
+  }
+
+  paginateRecordings(
+    ctx: RunQueryCtx,
+    args: FunctionArgs<ComponentApi["recordings"]["list"]>,
+  ) {
+    return ctx.runQuery(this.api.recordings.list, args);
+  }
+
+  /** Authorize the viewer first. Anyone with the URL can play it until expiry. */
+  getRecordingPlayback(
+    ctx: RunActionCtx,
+    args: FunctionArgs<ComponentApi["recordings"]["playback"]>,
+  ) {
+    return ctx.runAction(this.api.recordings.playback, args);
+  }
+
+  deleteRecording(ctx: RunMutationCtx, recordingId: string) {
+    return ctx.runMutation(this.api.recordings.remove, { recordingId });
+  }
+
   deleteRoom(ctx: RunActionCtx, name: string) {
     return ctx.runAction(this.api.rooms.deleteRoom, { name });
   }

@@ -59,13 +59,31 @@ timestamp and available identifiers. It omits raw requests and credentials.
 
 ## Recovery behavior
 
+The LiveKit component installs
+[Workpool](https://www.convex.dev/components/workpool) as a child named
+`roomRefresh`. Workpool installs its own Batch Worker. Both run inside Convex.
+The exported `convex-livekit/test` helper registers this tree in `convex-test`
+too. An app with multiple installations gets independent queues and settings.
+
 - Every ten minutes, an enabled instance lists **all rooms** in the configured
   LiveKit project, including rooms created outside this app. Use a dedicated
   project or restrict what the app exposes. Each room also requires a direct
   participant listing. Account for these reads when enabling the job.
+- The sweep enqueues room snapshots in batches of 25, with up to four
+  participant refreshes running at once per installation. Workers skip snapshots
+  that are already ten minutes old or whose installation has opted out.
+  Disabling recovery cannot withdraw an in-flight provider request. The next
+  sweep can repair a failed refresh. Workpool never replays calls that create
+  rooms, start recordings or dial phones.
+- Signed uploads go straight to Convex HTTP actions. The component saves each
+  file and its metadata in one mutation. Background work carries no media bytes.
+  Native scheduled mutations enforce retention and remove incomplete uploads.
 - The sweep repairs missing active rooms and participants, refreshes snapshots,
-  and removes stale entries. It checks session IDs and intervening webhooks and
-  allows a minute for recently observed entries to propagate. Room listing and
+  and removes stale entries. A webhook received while a snapshot waits in the
+  queue takes precedence, even if LiveKit gave it an earlier timestamp. The
+  worker checks the room session, revision and opt-in on every batch. It writes
+  up to 50 participants at a time and checks for stale entries in pages of 100,
+  allowing one minute for recent changes to propagate. Room listing and
   participant listing are separate reads, so changes can take another sweep.
 - A snapshot cannot reconstruct a missed historical event or a session that
   opened and closed between sweeps. Snapshots do not emit callbacks. Media

@@ -1,7 +1,7 @@
 import { useAction, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useLiveKitEvents, useLiveKitJoin } from "convex-livekit/react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../convex/_generated/api";
 import { connectToRoom, type RoomConnection } from "./roomConnection";
 import "./App.css";
@@ -14,6 +14,13 @@ const statusText = {
   connected: "Connected",
   reconnecting: "Reconnecting…",
   failed: "Could not join the room. Check your connection and try again.",
+};
+
+const disconnectText = {
+  lost: "Connection lost. Check your network before joining again.",
+  closed: "The room has ended.",
+  removed: "You were removed from the room.",
+  replaced: "Another connection took over this identity.",
 };
 
 function RoomDashboard({
@@ -31,16 +38,35 @@ function RoomDashboard({
   const join = useLiveKitJoin(api.example.joinRoom);
   const kick = useAction(api.example.kickParticipant);
   const end = useAction(api.example.endRoom);
-  const [{ status, identity }, setConnection] = useState<RoomConnection>({
-    status: "disconnected",
-  });
+  const [{ status, identity, reason }, setConnection] =
+    useState<RoomConnection>({
+      status: "disconnected",
+    });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const active = status !== "disconnected" && status !== "failed";
 
-  useEffect(() => {
-    if (active) return connectToRoom(() => join({ demoKey }), setConnection);
-  }, [active, join, demoKey]);
+  const disconnect = useRef<(() => void) | null>(null);
+  useEffect(() => () => disconnect.current?.(), []);
+
+  function toggleConnection() {
+    if (disconnect.current) {
+      disconnect.current();
+      disconnect.current = null;
+      setConnection({ status: "disconnected" });
+      return;
+    }
+    // Only a user gesture can mint a new identity. The SDK owns reconnects.
+    setConnection({ status: "connecting" });
+    disconnect.current = connectToRoom(
+      () => join({ demoKey }),
+      (next) => {
+        if (next.status === "failed" || next.status === "disconnected")
+          disconnect.current = null;
+        setConnection(next);
+      },
+    );
+  }
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -59,14 +85,10 @@ function RoomDashboard({
       <section>
         <h2>{state.roomName}</h2>
         <p>Join without using your camera or microphone.</p>
-        <p role="status">{statusText[status]}</p>
-        <button
-          onClick={() =>
-            setConnection({
-              status: active ? "disconnected" : "connecting",
-            })
-          }
-        >
+        <p role="status">
+          {reason ? disconnectText[reason] : statusText[status]}
+        </p>
+        <button onClick={toggleConnection}>
           {active ? "Leave room" : "Join room"}
         </button>
         {active && identity && (

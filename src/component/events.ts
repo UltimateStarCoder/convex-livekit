@@ -140,6 +140,26 @@ export async function projectRoomEvent(
     .withIndex("by_name", (q) => q.eq("name", room.name))
     .unique();
   if (event === "room_finished") {
+    // Egress can deliver its last few objects after the room closes. Scope
+    // the timeout to this session so a reused room name is never affected.
+    const capture = await ctx.db
+      .query("recordings")
+      .withIndex("by_roomSid", (q) => q.eq("roomSid", room.sid))
+      .first();
+    if (
+      capture &&
+      !capture.finishJob &&
+      (capture.status === "pending" || capture.status === "recording")
+    ) {
+      const finishJob = await ctx.scheduler.runAfter(
+        180_000,
+        internal.recordings.failIncomplete,
+        {
+          recordingId: capture._id,
+        },
+      );
+      await ctx.db.patch("recordings", capture._id, { finishJob });
+    }
     if (current?.sid === room.sid)
       await ctx.db.delete("activeRooms", current._id);
     await clearParticipants(ctx, room.name, room.sid);
@@ -149,9 +169,13 @@ export async function projectRoomEvent(
   // Never let an old webhook replace a newer session under the same name.
   if (current?.sid !== room.sid) {
     if (event !== "room_started" && event !== "participant_joined") return;
+    if (current && room.startedAt < current.startedAt) return;
+    // A join may arrive before room_started. Only replace an existing room
+    // when the join carries an explicitly newer creation time.
     if (
       current &&
-      (event !== "room_started" || room.startedAt < current.startedAt)
+      event === "participant_joined" &&
+      (!room.info.creationTime || room.startedAt === current.startedAt)
     ) {
       return;
     }
@@ -162,6 +186,12 @@ export async function projectRoomEvent(
       )
       .first();
     if (finished) return;
+  } else if (
+    event === "room_started" &&
+    room.lastEventAt <= current.lastEventAt
+  ) {
+    // A delayed initial snapshot must not reset same-second membership counts.
+    return;
   }
   if (participant) {
     const changed = await projectParticipant(ctx, event, participant);
@@ -207,7 +237,15 @@ export async function projectParticipant(
     await ctx.db.delete("participants", current._id);
     return true;
   }
-  if (current && participant.joinedAt < current.joinedAt) return false;
+  // Prefer the actual join time. If LiveKit only supplies whole seconds,
+  // use the webhook timestamp to order reconnects sharing that second.
+  if (
+    current &&
+    (participant.joinedAt < current.joinedAt ||
+      (participant.joinedAt === current.joinedAt &&
+        participant.lastEventAt < current.lastEventAt))
+  )
+    return false;
   if (fromSnapshot && current?.sid === sid) {
     // A fresh read is not a new webhook. Avoid writing the same participant
     // every ten minutes and invalidating subscriptions in quiet rooms.

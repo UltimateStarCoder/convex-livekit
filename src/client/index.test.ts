@@ -14,6 +14,13 @@ test("the test helper supplies typed references for a named component", async ()
   const t = createTest();
   const client = new LiveKit(app.components.calls);
   expect(await t.query((ctx) => client.listRooms(ctx))).toEqual([]);
+  const recordings = await t.query((ctx) =>
+    client.paginateRecordings(ctx, {
+      roomName: "studio",
+      paginationOpts: { cursor: null, numItems: 5 },
+    }),
+  );
+  expect(recordings.page).toEqual([]);
   const { token } = await t.action((ctx) =>
     client.mintToken(ctx, {
       identity: "alice",

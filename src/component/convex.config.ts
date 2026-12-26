@@ -1,7 +1,8 @@
+import workpool from "@convex-dev/workpool/convex.config.js";
 import { defineComponent } from "convex/server";
 import { v } from "convex/values";
 
-export default defineComponent("convexLivekit", {
+const component = defineComponent("convexLivekit", {
   env: {
     LIVEKIT_URL: v.string(),
     LIVEKIT_API_KEY: v.string(),
@@ -12,3 +13,6 @@ export default defineComponent("convexLivekit", {
     LIVEKIT_WHATSAPP_API_KEY: v.optional(v.string()),
   },
 });
+
+component.use(workpool, { name: "roomRefresh" });
+export default component;

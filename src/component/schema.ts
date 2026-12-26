@@ -2,6 +2,7 @@ import { liveKitEvent } from "../event.js";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { mediaTables } from "./mediaSchema.js";
+import { recordingTables } from "./recordingSchema.js";
 
 // Protobuf JSON accepts both enum names and their numeric values.
 const enumValue = v.union(v.number(), v.string());
@@ -64,6 +65,7 @@ export const eventCallback = v.function({
 
 export default defineSchema({
   ...mediaTables,
+  ...recordingTables,
   settings: defineTable({
     retentionDays: v.number(),
     autoReconcile: v.boolean(),

@@ -1057,6 +1057,94 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         Name
       >;
     };
+    recordings: {
+      createRoom: FunctionReference<
+        "action",
+        "internal",
+        {
+          agents?: Array<{
+            agentName: string;
+            attributes?: Record<string, string>;
+            deployment?: string;
+            metadata?: string;
+            restartPolicy?: "JRP_ON_FAILURE" | "JRP_NEVER";
+            threadId?: string;
+          }>;
+          consentConfirmed: true;
+          departureTimeout?: number;
+          emptyTimeout?: number;
+          maxParticipants?: number;
+          metadata?: string;
+          name: string;
+          retentionDays?: number;
+          tags?: Record<string, string>;
+        },
+        { name: string; recordingId: string; sid: string },
+        Name
+      >;
+      get: FunctionReference<
+        "query",
+        "internal",
+        { recordingId: string },
+        {
+          _creationTime: number;
+          _id: string;
+          bytes: number;
+          expiresAt: number;
+          roomName: string;
+          roomSid?: string;
+          segmentCount: number;
+          status: "pending" | "recording" | "ready" | "failed" | "deleting";
+        } | null,
+        Name
+      >;
+      list: FunctionReference<
+        "query",
+        "internal",
+        {
+          paginationOpts: {
+            cursor: string | null;
+            endCursor?: string | null;
+            id?: number;
+            maximumBytesRead?: number;
+            maximumRowsRead?: number;
+            numItems: number;
+          };
+          roomName: string;
+        },
+        {
+          continueCursor: string;
+          isDone: boolean;
+          page: Array<{
+            _creationTime: number;
+            _id: string;
+            bytes: number;
+            expiresAt: number;
+            roomName: string;
+            roomSid?: string;
+            segmentCount: number;
+            status: "pending" | "recording" | "ready" | "failed" | "deleting";
+          }>;
+          pageStatus?: "SplitRecommended" | "SplitRequired" | null;
+          splitCursor?: string | null;
+        },
+        Name
+      >;
+      playback: FunctionReference<
+        "action",
+        "internal",
+        { recordingId: string; ttlSeconds?: number },
+        { url: string },
+        Name
+      >;
+      remove: FunctionReference<
+        "mutation",
+        "internal",
+        { recordingId: string },
+        null,
+        Name
+      >;
+    };
     rooms: {
       createRoom: FunctionReference<
         "action",

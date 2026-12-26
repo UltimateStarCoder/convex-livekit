@@ -4,6 +4,7 @@ export type RoomConnection = {
   status:
     "disconnected" | "connecting" | "connected" | "reconnecting" | "failed";
   identity?: string;
+  reason?: "removed" | "closed" | "replaced" | "lost";
 };
 
 export function connectToRoom(
@@ -13,34 +14,61 @@ export function connectToRoom(
   let room: Room | undefined;
   let cancelled = false;
 
+  function leave() {
+    if (cancelled) return;
+    cancelled = true;
+    void room
+      ?.dispose()
+      .catch(() => console.warn("Could not dispose LiveKit room."));
+  }
+
   async function connect() {
-    const [{ Room, RoomEvent, ConnectionState }, { url, token, identity }] =
-      await Promise.all([import("livekit-client"), join()]);
+    const [
+      { Room, RoomEvent, ConnectionState, DisconnectReason },
+      { url, token, identity },
+    ] = await Promise.all([import("livekit-client"), join()]);
     if (cancelled) return;
 
     room = new Room();
     let joined = false;
     room.on(RoomEvent.ConnectionStateChanged, (state) => {
-      if (cancelled) return;
-      // During the initial connection, connect() reports failures itself.
-      if (state === ConnectionState.Disconnected && !joined) return;
+      // The SDK follows Disconnected with a reason on the dedicated event.
+      if (cancelled || state === ConnectionState.Disconnected) return;
       if (state === ConnectionState.Connected) joined = true;
       const status =
         state === ConnectionState.SignalReconnecting ? "reconnecting" : state;
       update({ status, identity });
     });
-    await room.connect(url, token, { autoSubscribe: false });
+    room.on(RoomEvent.Disconnected, (reason) => {
+      if (cancelled || !joined) return;
+      // Do not mint a second identity or rejoin after an administrative action.
+      leave();
+      const cause =
+        reason === DisconnectReason.PARTICIPANT_REMOVED
+          ? "removed"
+          : reason === DisconnectReason.ROOM_DELETED ||
+              reason === DisconnectReason.ROOM_CLOSED
+            ? "closed"
+            : reason === DisconnectReason.DUPLICATE_IDENTITY
+              ? "replaced"
+              : reason === DisconnectReason.CLIENT_INITIATED
+                ? undefined
+                : "lost";
+      update({ status: "disconnected", reason: cause });
+    });
+    await room.connect(url, token, {
+      autoSubscribe: false,
+      ...(import.meta.env.VITE_LIVEKIT_RELAY_ONLY === "true"
+        ? { rtcConfig: { iceTransportPolicy: "relay" as const } }
+        : {}),
+    });
   }
 
   void connect().catch(() => {
-    if (!cancelled) update({ status: "failed" });
+    if (cancelled) return;
+    leave();
+    update({ status: "failed" });
   });
 
-  return () => {
-    // Leaving or closing the demo can race with the token request or SDK events.
-    cancelled = true;
-    void room
-      ?.dispose()
-      .catch(() => console.warn("Could not dispose LiveKit room."));
-  };
+  return leave;
 }

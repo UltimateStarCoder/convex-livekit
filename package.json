@@ -30,6 +30,7 @@
     "typecheck": "tsc --noEmit && tsc -p example && tsc -p example/convex",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:live": "node scripts/live-tests.mjs",
     "test:watch": "vitest --clearScreen false",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:coverage": "vitest run --coverage --coverage.reporter=text",
@@ -109,6 +110,8 @@
   "types": "./dist/client/index.d.ts",
   "module": "./dist/client/index.js",
   "dependencies": {
+    "@convex-dev/workpool": "^0.5.1",
+    "convex-helpers": "^0.1.140",
     "jose": "^6.3.1"
   },
   "peerDependenciesMeta": {

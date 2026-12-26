@@ -1,0 +1,59 @@
+"use node";
+import { components } from "./_generated/api.js";
+import { internalAction } from "./_generated/server.js";
+import { v } from "convex/values";
+import { grant, publishSource } from "../../scripts/live-rtc.mjs";
+
+// Test-only adapter. No transport credentials or URLs are supplied by the caller.
+export const publish = internalAction({
+  args: {
+    name: v.string(),
+    sid: v.string(),
+    start: v.number(),
+    pair: v.number(),
+    smoke: v.boolean(),
+  },
+  returns: v.array(
+    v.object({
+      index: v.number(),
+      ready: v.number(),
+      audioFrames: v.number(),
+      videoFrames: v.number(),
+      stage: v.string(),
+      injected: v.boolean(),
+      events: v.array(v.object({ type: v.string(), ms: v.number() })),
+    }),
+  ),
+  handler: async (ctx, { name, sid, start, pair, smoke }) => {
+    if (
+      !/^convex-livekit-test-[0-9a-f-]{36}$/.test(name) ||
+      !Number.isSafeInteger(start) ||
+      start < Date.now() ||
+      start > Date.now() + 60000 ||
+      !Number.isInteger(pair) ||
+      pair < 0 ||
+      pair > (smoke ? 0 : 2)
+    )
+      throw new Error("Invalid test window");
+    const api = components.convexLivekit;
+    const live = await ctx.runAction(api.rooms.listLive, { names: [name] });
+    if (live.length !== 1 || live[0].sid !== sid)
+      throw new Error("Unknown dev test room");
+    return await Promise.all(
+      Array.from({ length: smoke ? 1 : 2 }, async (_, i) => {
+        const index = 6 + pair * 2 + i;
+        const auth = await ctx.runAction(
+          api.tokens.mint,
+          grant(name, "probe-" + index),
+        );
+        return publishSource(auth, {
+          start,
+          index,
+          steady: smoke ? 10000 : 90000,
+          fault: index === 6 ? "full" : null,
+          delay: smoke ? 0 : 1000 + 2000 * (index - 6),
+        });
+      }),
+    );
+  },
+});

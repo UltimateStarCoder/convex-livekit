@@ -19,6 +19,10 @@ import type * as media from "../media.js";
 import type * as mediaSchema from "../mediaSchema.js";
 import type * as pages from "../pages.js";
 import type * as participants from "../participants.js";
+import type * as playback from "../playback.js";
+import type * as recordingHttp from "../recordingHttp.js";
+import type * as recordingSchema from "../recordingSchema.js";
+import type * as recordings from "../recordings.js";
 import type * as rooms from "../rooms.js";
 import type * as sanitize from "../sanitize.js";
 import type * as settings from "../settings.js";
@@ -45,6 +49,10 @@ const fullApi: ApiFromModules<{
   mediaSchema: typeof mediaSchema;
   pages: typeof pages;
   participants: typeof participants;
+  playback: typeof playback;
+  recordingHttp: typeof recordingHttp;
+  recordingSchema: typeof recordingSchema;
+  recordings: typeof recordings;
   rooms: typeof rooms;
   sanitize: typeof sanitize;
   settings: typeof settings;
@@ -79,4 +87,6 @@ export const internal: FilterApi<
   FunctionReference<any, "internal">
 > = anyApi as any;
 
-export const components = componentsGeneric() as unknown as {};
+export const components = componentsGeneric() as unknown as {
+  roomRefresh: import("@convex-dev/workpool/_generated/component.js").ComponentApi<"roomRefresh">;
+};

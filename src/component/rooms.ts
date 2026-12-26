@@ -13,6 +13,7 @@ import { normalizeEvent } from "./events.js";
 import { listLimit } from "./limits.js";
 import { encodeBase64, roomOptions, roomServiceRpc } from "./lk.js";
 import { roomFields } from "./schema.js";
+import { readSettings } from "./settings.js";
 
 const roomDocValidator = v.object({
   _id: v.id("activeRooms"),
@@ -219,8 +220,11 @@ async function pruneBatch(ctx: ActionCtx, after: string, automatic: boolean) {
 export const continuePrune = internalAction({
   args: { after: v.string(), automatic: v.boolean() },
   returns: v.object({ pruned: v.number() }),
-  handler: (ctx, { after, automatic }): Promise<{ pruned: number }> =>
-    pruneBatch(ctx, after, automatic),
+  handler: async (ctx, { after, automatic }): Promise<{ pruned: number }> => {
+    if (automatic && !(await ctx.runQuery(internal.sync.enabled, {})))
+      return { pruned: 0 };
+    return pruneBatch(ctx, after, automatic);
+  },
 });
 
 export const reconcileRooms = action({
@@ -233,6 +237,8 @@ export const pruneRooms = internalMutation({
   args: { stale: v.array(roomSession), before: v.optional(v.number()) },
   returns: v.number(),
   handler: async (ctx, { stale, before }) => {
+    if (before !== undefined && !(await readSettings(ctx)).autoReconcile)
+      return 0;
     let pruned = 0;
     for (const session of stale) {
       const room = await ctx.db.get("activeRooms", session._id);
