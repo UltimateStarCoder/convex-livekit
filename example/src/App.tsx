@@ -1,9 +1,12 @@
 import { useAction, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
+import { useLiveKitEvents, useLiveKitJoin } from "convex-livekit/react";
 import { useEffect, useState } from "react";
 import { api } from "../convex/_generated/api";
 import { connectToRoom, type RoomConnection } from "./roomConnection";
 import "./App.css";
+
+const eventPageSize = 20;
 
 const statusText = {
   disconnected: "Disconnected",
@@ -20,8 +23,12 @@ function RoomDashboard({
   state: NonNullable<FunctionReturnType<typeof api.example.watchRoom>>;
   demoKey: string;
 }) {
-  const events = useQuery(api.example.listRoomEvents, { demoKey });
-  const join = useAction(api.example.joinRoom);
+  const {
+    events,
+    status: eventStatus,
+    loadMore,
+  } = useLiveKitEvents(api.example.listRoomEvents, { demoKey }, eventPageSize);
+  const join = useLiveKitJoin(api.example.joinRoom);
   const kick = useAction(api.example.kickParticipant);
   const end = useAction(api.example.endRoom);
   const [{ status, identity }, setConnection] = useState<RoomConnection>({
@@ -114,16 +121,28 @@ function RoomDashboard({
 
       <section>
         <h2>Recent events</h2>
-        {!events && <p>Loading events…</p>}
-        {events?.length === 0 && <p>No webhooks yet.</p>}
+        {eventStatus === "LoadingFirstPage" && (
+          <p role="status">Loading events…</p>
+        )}
+        {eventStatus === "Exhausted" && events.length === 0 && (
+          <p>No webhooks yet.</p>
+        )}
         <ul>
-          {events?.map(({ eventId, event, createdAt }) => (
+          {events.map(({ eventId, event, createdAt }) => (
             <li key={eventId}>
               <code>{event}</code>
               <span>{new Date(createdAt).toLocaleString()}</span>
             </li>
           ))}
         </ul>
+        {eventStatus === "CanLoadMore" && (
+          <button onClick={() => loadMore(eventPageSize)}>
+            Load more events
+          </button>
+        )}
+        {eventStatus === "LoadingMore" && (
+          <p role="status">Loading more events…</p>
+        )}
       </section>
     </>
   );

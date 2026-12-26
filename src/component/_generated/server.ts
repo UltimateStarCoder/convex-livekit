@@ -41,7 +41,11 @@ type Env = {
   readonly CONVEX_SITE_URL: string;
   readonly LIVEKIT_API_KEY: string;
   readonly LIVEKIT_API_SECRET: string;
+  readonly LIVEKIT_S3_ACCESS_KEY: string | undefined;
+  readonly LIVEKIT_S3_SECRET: string | undefined;
+  readonly LIVEKIT_S3_SESSION_TOKEN: string | undefined;
   readonly LIVEKIT_URL: string;
+  readonly LIVEKIT_WHATSAPP_API_KEY: string | undefined;
 };
 
 /**

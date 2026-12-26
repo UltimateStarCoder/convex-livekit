@@ -1,5 +1,7 @@
+import { liveKitEvent } from "../event.js";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { mediaTables } from "./mediaSchema.js";
 
 // Protobuf JSON accepts both enum names and their numeric values.
 const enumValue = v.union(v.number(), v.string());
@@ -52,24 +54,21 @@ export const participantFields = {
   lastEventAt: v.number(),
 };
 
-// Only store identifiers in history. Raw webhooks can contain TURN passwords,
-// stream keys, participant metadata and storage credentials.
-export const eventFields = {
-  eventId: v.string(),
-  event: v.string(),
-  createdAt: v.number(),
-  roomName: v.optional(v.string()),
-  roomSid: v.optional(v.string()),
-  participantIdentity: v.optional(v.string()),
-  participantSid: v.optional(v.string()),
-  trackSid: v.optional(v.string()),
-  egressId: v.optional(v.string()),
-  ingressId: v.optional(v.string()),
-  jobId: v.optional(v.string()),
-  dispatchId: v.optional(v.string()),
-};
+export const eventFields = liveKitEvent.fields;
+
+export const eventCallback = v.function({
+  fnType: "mutation",
+  args: { event: liveKitEvent },
+  returns: v.null(),
+});
 
 export default defineSchema({
+  ...mediaTables,
+  settings: defineTable({
+    retentionDays: v.number(),
+    autoReconcile: v.boolean(),
+    onEvent: v.optional(eventCallback),
+  }),
   activeRooms: defineTable(roomFields).index("by_name", ["name"]),
   // Scope reads and deferred cleanup to a single incarnation of the room.
   participants: defineTable(participantFields).index(
@@ -81,5 +80,12 @@ export default defineSchema({
     .index("by_roomName_and_createdAt", ["roomName", "createdAt"])
     .index("by_roomSid_and_event", ["roomSid", "event"])
     .index("by_participantSid_and_event", ["participantSid", "event"])
+    .index("by_egressId_and_event", ["egressId", "event"])
+    .index("by_ingressId_and_event_and_createdAt_and_mediaStartedAt", [
+      "ingressId",
+      "event",
+      "createdAt",
+      "mediaStartedAt",
+    ])
     .index("by_createdAt", ["createdAt"]),
 });

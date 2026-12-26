@@ -1,10 +1,22 @@
-import { type Infer, v } from "convex/values";
+import {
+  sanitizeAttributes,
+  sanitizePermission,
+  record,
+  text,
+  bool,
+  number,
+  enumValue,
+} from "./sanitize.js";
+import { convexToJson, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api.js";
 import {
   type MutationCtx,
   internalMutation,
   query,
 } from "./_generated/server.js";
+import { applyMediaEvent } from "./media.js";
+import { mediaEventValidator, normalizeMediaEvent } from "./mediaSchema.js";
+import { readSettings } from "./settings.js";
 import { listLimit } from "./limits.js";
 import { eventFields, participantFields, roomFields } from "./schema.js";
 
@@ -36,10 +48,11 @@ export const list = query({
 });
 
 export const purge = internalMutation({
-  args: { olderThanDays: v.number() },
+  args: { olderThanDays: v.optional(v.number()) },
   returns: v.object({ deleted: v.number(), more: v.boolean() }),
   handler: async (ctx, args) => {
-    const cutoff = Date.now() - args.olderThanDays * 24 * 60 * 60 * 1000;
+    const days = args.olderThanDays ?? (await readSettings(ctx)).retentionDays;
+    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
     const batch = await ctx.db
       .query("events")
       .withIndex("by_createdAt", (q) => q.lt("createdAt", cutoff))
@@ -88,6 +101,7 @@ export const clearParticipantsBatch = internalMutation({
 
 const normalizedEvent = v.object({
   ...eventFields,
+  media: v.optional(mediaEventValidator),
   room: v.optional(v.object(roomFields)),
   participant: v.optional(v.object(participantFields)),
 });
@@ -97,7 +111,7 @@ export const handleEvent = internalMutation({
   args: { payload: normalizedEvent },
   returns: v.object({ handled: v.boolean() }),
   handler: async (ctx, { payload }) => {
-    const { room, participant, ...event } = payload;
+    const { room, participant, media, ...event } = payload;
     const existing = await ctx.db
       .query("events")
       .withIndex("by_eventId", (q) => q.eq("eventId", event.eventId))
@@ -107,12 +121,15 @@ export const handleEvent = internalMutation({
     if (room) {
       await projectRoomEvent(ctx, event.event, room, participant);
     }
+    if (media) await applyMediaEvent(ctx, media, event.createdAt);
     await ctx.db.insert("events", event);
+    const { onEvent } = await readSettings(ctx);
+    if (onEvent) await ctx.scheduler.runAfter(0, onEvent, { event });
     return { handled: true };
   },
 });
 
-async function projectRoomEvent(
+export async function projectRoomEvent(
   ctx: MutationCtx,
   event: string,
   room: NonNullable<NormalizedEvent["room"]>,
@@ -168,10 +185,11 @@ async function projectRoomEvent(
   }
 }
 
-async function projectParticipant(
+export async function projectParticipant(
   ctx: MutationCtx,
   event: string,
   participant: NonNullable<NormalizedEvent["participant"]>,
+  fromSnapshot = false,
 ) {
   const { roomName, roomSid, identity, sid } = participant;
   const current = await ctx.db
@@ -190,6 +208,22 @@ async function projectParticipant(
     return true;
   }
   if (current && participant.joinedAt < current.joinedAt) return false;
+  if (fromSnapshot && current?.sid === sid) {
+    // A fresh read is not a new webhook. Avoid writing the same participant
+    // every ten minutes and invalidating subscriptions in quiet rooms.
+    const { _id, _creationTime, ...stored } = current;
+    const updated = {
+      ...participant,
+      joinedAt: current.joinedAt,
+      lastEventAt: current.lastEventAt,
+    };
+    if (
+      JSON.stringify(convexToJson(stored)) !==
+      JSON.stringify(convexToJson(updated))
+    )
+      await ctx.db.replace("participants", _id, updated);
+    return true;
+  }
   for (const end of participantEndEvents) {
     const closed = await ctx.db
       .query("events")
@@ -228,7 +262,10 @@ export function normalizeEvent(input: unknown): NormalizedEvent | null {
   const ingress = record(raw.ingressInfo);
   const job = record(raw.job);
   const jobRoom = record(job.room);
+  const media = normalizeMediaEvent(raw);
   const payload: NormalizedEvent = {
+    media,
+    mediaStartedAt: media?.startedAt,
     eventId,
     event,
     createdAt,
@@ -308,44 +345,6 @@ export function normalizeEvent(input: unknown): NormalizedEvent | null {
   return payload;
 }
 
-function sanitizeAttributes(input: unknown) {
-  const entries = Object.entries(record(input)).filter(
-    (entry): entry is [string, string] => {
-      const [key, value] = entry;
-      return (
-        typeof value === "string" &&
-        /^[ -~]{1,1024}$/.test(key) &&
-        !/^[$_]/.test(key)
-      );
-    },
-  );
-  return entries.length
-    ? Object.fromEntries(entries.slice(0, 1024))
-    : undefined;
-}
-
-function sanitizePermission(input: unknown) {
-  if (!input) return undefined;
-  const p = record(input);
-  return {
-    canSubscribe: bool(p.canSubscribe),
-    canPublish: bool(p.canPublish),
-    canPublishData: bool(p.canPublishData),
-    canPublishSources: Array.isArray(p.canPublishSources)
-      ? p.canPublishSources.map(enumValue).filter((x) => x !== undefined)
-      : undefined,
-    canUpdateMetadata: bool(p.canUpdateMetadata),
-    canSubscribeMetrics: bool(p.canSubscribeMetrics),
-    canManageAgentSession: bool(p.canManageAgentSession),
-    canReceiveSensitiveData: Array.isArray(p.canReceiveSensitiveData)
-      ? p.canReceiveSensitiveData.map(enumValue).filter((x) => x !== undefined)
-      : undefined,
-    hidden: bool(p.hidden),
-    recorder: bool(p.recorder),
-    agent: bool(p.agent),
-  };
-}
-
 function timestamp(ms: unknown, seconds: unknown): number | undefined {
   const numeric = (value: unknown) =>
     typeof value === "string" && /^\d+$/.test(value)
@@ -353,28 +352,4 @@ function timestamp(ms: unknown, seconds: unknown): number | undefined {
       : number(value);
   const result = numeric(ms) || (numeric(seconds) ?? 0) * 1000;
   return Number.isSafeInteger(result) && result > 0 ? result : undefined;
-}
-
-function record(value: unknown): Record<string, unknown> {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-}
-
-function number(value: unknown) {
-  return typeof value === "number" && Number.isFinite(value)
-    ? value
-    : undefined;
-}
-
-function text(value: unknown) {
-  return typeof value === "string" ? value : undefined;
-}
-
-function bool(value: unknown) {
-  return typeof value === "boolean" ? value : undefined;
-}
-
-function enumValue(value: unknown) {
-  return text(value) ?? number(value);
 }

@@ -1,3 +1,7 @@
+import {
+  paginationOptsValidator,
+  paginationResultValidator,
+} from "convex/server";
 import { v } from "convex/values";
 import { LiveKit } from "convex-livekit";
 import { components } from "./_generated/api.js";
@@ -91,18 +95,25 @@ export const watchRoom = query({
 });
 
 export const listRoomEvents = query({
-  args: access,
-  returns: v.array(
+  args: { ...access, paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(
     v.object({ eventId: v.string(), event: v.string(), createdAt: v.number() }),
   ),
-  handler: async (ctx, { demoKey }) => {
-    if (!demoRole(demoKey)) return [];
-    const events = await livekit.listEvents(ctx, { roomName, limit: 20 });
-    return events.map(({ eventId, event, createdAt }) => ({
-      eventId,
-      event,
-      createdAt,
-    }));
+  handler: async (ctx, { demoKey, paginationOpts }) => {
+    if (!demoRole(demoKey))
+      return { page: [], isDone: true, continueCursor: "" };
+    const events = await livekit.paginateEvents(ctx, {
+      roomName,
+      paginationOpts,
+    });
+    return {
+      ...events,
+      page: events.page.map(({ eventId, event, createdAt }) => ({
+        eventId,
+        event,
+        createdAt,
+      })),
+    };
   },
 });
 

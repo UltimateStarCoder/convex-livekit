@@ -3,10 +3,13 @@ import { internal } from "./_generated/api.js";
 import {
   action,
   internalMutation,
+  internalAction,
+  type ActionCtx,
   internalQuery,
   query,
   type QueryCtx,
 } from "./_generated/server.js";
+import { normalizeEvent } from "./events.js";
 import { listLimit } from "./limits.js";
 import { encodeBase64, roomOptions, roomServiceRpc } from "./lk.js";
 import { roomFields } from "./schema.js";
@@ -103,8 +106,10 @@ export const updateRoomMetadata = action({
   },
 });
 
-async function listLiveRoomSids(names?: string[]) {
-  const result = await roomServiceRpc<{ rooms?: { sid: string }[] }>({
+export async function listLiveRooms(names?: string[]) {
+  const result = await roomServiceRpc<{
+    rooms?: { sid: string; name?: string }[];
+  }>({
     method: "ListRooms",
     body: { names },
   });
@@ -116,7 +121,7 @@ async function listLiveRoomSids(names?: string[]) {
     !Array.isArray(result) &&
     !Object.keys(result).length
   ) {
-    return new Set<string>();
+    return [];
   }
   const rooms = result?.rooms;
   if (
@@ -125,15 +130,35 @@ async function listLiveRoomSids(names?: string[]) {
   ) {
     throw new Error("Invalid LiveKit ListRooms response");
   }
-  return new Set(rooms.map((room) => room.sid));
+  return rooms;
 }
+
+export const listLive = action({
+  args: { names: v.optional(v.array(v.string())) },
+  returns: v.array(roomFields.info),
+  handler: async (_ctx, { names }) => {
+    // An empty list otherwise asks LiveKit for every room.
+    if (names?.length === 0) return [];
+    const rooms = await listLiveRooms(names);
+    return rooms.map((room) => {
+      const result = normalizeEvent({
+        event: "room_started",
+        id: "snapshot",
+        createdAt: Math.floor(Date.now() / 1000),
+        room,
+      })?.room;
+      if (!result) throw new Error("Invalid LiveKit room snapshot");
+      return result.info;
+    });
+  },
+});
 
 export const healthCheck = action({
   args: {},
   returns: v.object({ ok: v.boolean(), roomCount: v.number() }),
   handler: async () => {
-    const liveSids = await listLiveRoomSids();
-    return { ok: true, roomCount: liveSids.size };
+    const liveRooms = await listLiveRooms();
+    return { ok: true, roomCount: liveRooms.length };
   },
 });
 
@@ -162,49 +187,61 @@ export const roomSessions = internalQuery({
   },
 });
 
+// Limit work per execution and continue from the last name. Never prune a
+// session still inside LiveKit's initial propagation window during a sweep.
+async function pruneBatch(ctx: ActionCtx, after: string, automatic: boolean) {
+  let pruned = 0;
+  for (let page = 0; page < 4; page++) {
+    const sessions: Infer<typeof roomSession>[] = await ctx.runQuery(
+      internal.rooms.roomSessions,
+      { after },
+    );
+    if (!sessions.length) return { pruned };
+    const live = await listLiveRooms(sessions.map((r) => r.name));
+    const sids = new Set(live.map((r) => r.sid));
+    const stale = sessions.filter((room) => !sids.has(room.sid));
+    if (stale.length) {
+      pruned += await ctx.runMutation(internal.rooms.pruneRooms, {
+        stale,
+        before: automatic ? Date.now() - 60_000 : undefined,
+      });
+    }
+    if (sessions.length < RECONCILE_BATCH) return { pruned };
+    after = sessions[sessions.length - 1].name;
+  }
+  await ctx.scheduler.runAfter(0, internal.rooms.continuePrune, {
+    after,
+    automatic,
+  });
+  return { pruned };
+}
+
+export const continuePrune = internalAction({
+  args: { after: v.string(), automatic: v.boolean() },
+  returns: v.object({ pruned: v.number() }),
+  handler: (ctx, { after, automatic }): Promise<{ pruned: number }> =>
+    pruneBatch(ctx, after, automatic),
+});
+
 export const reconcileRooms = action({
   args: {},
   returns: v.object({ pruned: v.number() }),
-  handler: async (ctx) => {
-    let after = "";
-    let pruned = 0;
-    while (true) {
-      const sessions: Infer<typeof roomSession>[] = await ctx.runQuery(
-        internal.rooms.roomSessions,
-        { after },
-      );
-      if (!sessions.length) break;
-      const liveSids = await listLiveRoomSids(
-        sessions.map((room) => room.name),
-      );
-      const stale = sessions.filter((room) => !liveSids.has(room.sid));
-      if (stale.length) {
-        const removed: number = await ctx.runMutation(
-          internal.rooms.pruneRooms,
-          {
-            stale,
-          },
-        );
-        pruned += removed;
-      }
-      if (sessions.length < RECONCILE_BATCH) break;
-      after = sessions[sessions.length - 1].name;
-    }
-    return { pruned };
-  },
+  handler: (ctx): Promise<{ pruned: number }> => pruneBatch(ctx, "", false),
 });
 
 export const pruneRooms = internalMutation({
-  args: { stale: v.array(roomSession) },
+  args: { stale: v.array(roomSession), before: v.optional(v.number()) },
   returns: v.number(),
-  handler: async (ctx, { stale }) => {
+  handler: async (ctx, { stale, before }) => {
     let pruned = 0;
     for (const session of stale) {
       const room = await ctx.db.get("activeRooms", session._id);
       // A webhook may have updated or replaced this session during ListRooms.
       if (
         room?.sid !== session.sid ||
-        room.lastEventId !== session.lastEventId
+        room.lastEventId !== session.lastEventId ||
+        (before !== undefined &&
+          Math.max(room._creationTime, room.lastEventAt) > before)
       ) {
         continue;
       }

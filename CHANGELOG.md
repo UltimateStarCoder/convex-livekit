@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Add live room and participant reads, moving, forwarding, subscriptions and
+  explicit agent dispatch for existing rooms.
+- Add reactive media sessions and actions for Egress, Ingress, SIP, WhatsApp and
+  Twilio. Retry transient reads only.
+- Add cursor pagination, typed React hooks, per-instance retention, scheduled
+  membership recovery and asynchronous app callbacks.
+- The example's `listRoomEvents` now takes `paginationOpts` and returns a page.
+  Regenerate Convex types and rebuild the frontend together.
+
 - Require Convex 1.52. Configure LiveKit through typed component environment
   variables and mount its webhook with `httpPrefix`. The client no longer takes
   credentials or exports `registerRoutes`.

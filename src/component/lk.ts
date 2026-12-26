@@ -73,6 +73,7 @@ type AccessTokenInput = {
   attributes?: Record<string, string>;
   ttlSeconds: number;
   video?: VideoGrant;
+  sip?: { admin?: boolean; call?: boolean };
   roomPreset?: string;
   roomConfig?: Infer<typeof roomConfigValidator>;
 };
@@ -110,6 +111,7 @@ export async function signAccessToken(input: AccessTokenInput) {
     metadata,
     attributes,
     video,
+    sip: input.sip,
     roomPreset,
     roomConfig,
   })
@@ -147,7 +149,7 @@ export async function verifyWebhook(
   if (payload.sha256 !== encodeBase64(new Uint8Array(digest))) {
     throw new Error("webhook body hash mismatch");
   }
-  return JSON.parse(body);
+  return protobufJson(JSON.parse(body));
 }
 
 export function encodeBase64(bytes: Uint8Array): string {
@@ -161,7 +163,14 @@ type RoomServiceRequest =
   | { method: "CreateRoom"; body: { name: string } & Record<string, unknown> }
   | { method: "DeleteRoom"; body: { room: string } }
   | {
+      method: "MoveParticipant" | "ForwardParticipant";
+      body: { room: string; destinationRoom: string; identity: string };
+    }
+  | {
       method:
+        | "GetParticipant"
+        | "ListParticipants"
+        | "UpdateSubscriptions"
         | "SendData"
         | "UpdateRoomMetadata"
         | "RemoveParticipant"
@@ -181,19 +190,112 @@ export async function roomServiceRpc<T = unknown>({
       : method === "CreateRoom" || method === "DeleteRoom"
         ? { roomCreate: true }
         : { roomAdmin: true, room: body.room };
-  const { token } = await signAccessToken({ ttlSeconds: 60, video });
+  if (method === "MoveParticipant" || method === "ForwardParticipant") {
+    if (!body.destinationRoom.trim() || body.destinationRoom === body.room)
+      throw new Error("A distinct destination room is required");
+    video.destinationRoom = body.destinationRoom;
+  }
+  return liveKitRpc<T>({
+    service: "RoomService",
+    method,
+    body,
+    video,
+    readOnly:
+      method === "ListRooms" ||
+      method === "GetParticipant" ||
+      method === "ListParticipants",
+  });
+}
+
+type RpcRequest = Pick<AccessTokenInput, "video" | "sip"> & {
+  service:
+    | "RoomService"
+    | "AgentDispatchService"
+    | "Ingress"
+    | "Egress"
+    | "SIP"
+    | "Connector";
+  method: string;
+  body: Record<string, unknown>;
+  readOnly?: boolean;
+};
+
+// Retry only reads. A timeout on a write can mean that a paid call or a
+// recording has already started. Never send the upstream response to clients.
+export async function liveKitRpc<T = unknown>({
+  service,
+  method,
+  body,
+  video,
+  sip,
+  readOnly = false,
+}: RpcRequest): Promise<T> {
+  const { token } = await signAccessToken({ ttlSeconds: 60, video, sip });
   const httpUrl = env.LIVEKIT_URL.replace(/^ws/i, "http").replace(/\/+$/, "");
-  const res = await fetch(`${httpUrl}/twirp/livekit.RoomService/${method}`, {
+  const url = `${httpUrl}/twirp/livekit.${service}/${method}`;
+  const options = {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify(body),
-    redirect: "error",
-  });
-  if (!res.ok) {
-    throw new Error(`LiveKit RoomService.${method} failed (${res.status})`);
+    redirect: "error" as const,
+  };
+  for (let attempt = 0; ; attempt++) {
+    const retry = readOnly && attempt < 2;
+    let res: Response | undefined;
+    try {
+      res = await fetch(url, options);
+    } catch {
+      if (!retry)
+        throw new Error(`LiveKit ${service}.${method} failed (network)`);
+    }
+    if (res?.ok) {
+      try {
+        return protobufJson(await res.json()) as T;
+      } catch {
+        throw new Error(`Invalid LiveKit ${service}.${method} response`);
+      }
+    }
+    if (
+      res &&
+      (!retry || ![408, 429, 500, 502, 503, 504].includes(res.status))
+    ) {
+      throw new Error(`LiveKit ${service}.${method} failed (${res.status})`);
+    }
+    const delay = Number(res?.headers.get("retry-after"));
+    if (delay > 5)
+      throw new Error(`LiveKit ${service}.${method} deferred (${res?.status})`);
+    await new Promise((resolve) =>
+      setTimeout(
+        resolve,
+        Math.max(150 * 2 ** attempt, Number.isFinite(delay) ? delay * 1000 : 0),
+      ),
+    );
   }
-  return (await res.json()) as T;
+}
+
+// Protobuf JSON permits both field spellings. Preserve the keys of user maps
+// and opaque strings (metadata, SDP, URLs) exactly as supplied.
+const mapFields = new Set([
+  "attributes",
+  "participantAttributes",
+  "tags",
+  "headers",
+  "headersToAttributes",
+  "attributesToHeaders",
+  "midToTrackId",
+]);
+function protobufJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(protobufJson);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([field, child]) => {
+      const key = field.replace(/_([a-z])/g, (_, letter: string) =>
+        letter.toUpperCase(),
+      );
+      return [key, mapFields.has(key) ? child : protobufJson(child)];
+    }),
+  );
 }

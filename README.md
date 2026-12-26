@@ -2,10 +2,11 @@
 
 <!-- START: Include on https://convex.dev/components -->
 
-Issue LiveKit tokens, manage rooms, and subscribe to room activity from
-[Convex](https://convex.dev). The component uses the default Convex runtime,
-`jose`, and LiveKit's RoomService API. Your app owns user authentication and
-decides who can enter, observe, or moderate each room.
+Issue tokens, manage rooms, dispatch agents, record and stream media, and route
+calls from [Convex](https://convex.dev). Subscribe to room, participant and
+media state through reactive queries. The component runs in the default Convex
+runtime with `jose` and LiveKit's server APIs. Your app owns user authentication
+and decides who can enter, observe, or moderate each room.
 
 ## Install
 
@@ -143,12 +144,22 @@ function context. Use an app-side role check for all administrative operations.
 Filter private fields and hidden participants before exposing results to other
 users.
 
-| Context                   | Methods                                                                    |
-| ------------------------- | -------------------------------------------------------------------------- |
-| Query, mutation or action | `getRoom`, `listRooms`, `getParticipant`, `listParticipants`, `listEvents` |
-| Action                    | `mintToken`, `createRoom`, `deleteRoom`, `updateRoomMetadata`, `sendData`  |
-| Action                    | `removeParticipant`, `mutePublishedTrack`, `updateParticipant`             |
-| Action                    | `healthCheck`, `reconcileRooms`                                            |
+| Goal                                                                             | Methods and guides                                                                                                                                                           |
+| -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Issue tokens and manage rooms                                                    | `mintToken`, `createRoom`, `deleteRoom`, `updateRoomMetadata`, `sendData`, `listLiveRooms`                                                                                   |
+| Read reactive state                                                              | `getRoom`, `listRooms`, `getParticipant`, `listParticipants`, `listEvents`, `getMediaSession`, `listMediaSessions`                                                           |
+| [Manage participants](docs/rooms-agents.md)                                      | `getLiveParticipant`, `listLiveParticipants`, `updateParticipant`, `removeParticipant`, `mutePublishedTrack`, `moveParticipant`, `forwardParticipant`, `updateSubscriptions` |
+| [Dispatch agents in existing rooms](docs/rooms-agents.md#dispatch-a-named-agent) | `createDispatch`, `listDispatch`, `getDispatch`, `deleteDispatch`                                                                                                            |
+| [Record and stream](docs/media.md)                                               | Room, participant, track, track composite and web egress. RTMP, WHIP and URL ingress. Live status and management actions.                                                    |
+| [Set up telephony](docs/sip.md)                                                  | Inbound and outbound SIP trunks, dispatch rules, dialing, transfers and sensitive input controls                                                                             |
+| [Connect WhatsApp and Twilio](docs/connectors.md)                                | WhatsApp calling and Twilio Media Streams via LiveKit Connector                                                                                                              |
+| [Paginate and subscribe in React](docs/react.md)                                 | `paginateRooms`, `paginateParticipants`, `paginateEvents`, `paginateMediaSessions`, and typed hooks                                                                          |
+| [Operate the component](docs/maintenance.md)                                     | `configure`, `getSettings`, `healthCheck`, `reconcileRooms`, callbacks and automatic recovery                                                                                |
+
+Reactive reads work in queries, mutations and actions. Make network calls from
+actions. Change settings from a trusted mutation. Use app-side checks before
+dialing, recording, streaming or passing a destination to LiveKit. These
+operations may incur provider charges.
 
 - Room and event lists default to 100 items. Participants default to 200. List
   limits are capped at 500. Events are ordered newest first.
@@ -160,8 +171,8 @@ users.
   and `"SC_CALL_INPUT"`. Access to sensitive call input is opt-in. Only grant it
   to a trusted participant that needs it.
 - `healthCheck` lists rooms on the LiveKit server. `reconcileRooms` checks local
-  sessions in batches and prunes missing ones. Schedule it from an internal
-  action if you need periodic recovery from missed room closures.
+  sessions in batches and prunes missing ones. Use `listLiveRooms(ctx)` for
+  fresh room information. Pass `{ names: ["studio"] }` to scope the request.
 
 ## Webhooks and retention
 
@@ -178,7 +189,14 @@ replacement session with the same name.
 The event log stores event type, timestamp and identifiers. It excludes raw
 payloads, TURN passwords and stream keys. Active room and participant records
 can include metadata. Stored timestamps are Unix milliseconds. An hourly job
-removes events older than seven days.
+removes events older than seven days by default.
+
+Use `await livekit.configure(ctx, { retentionDays: 14, autoReconcile: true })`
+in a trusted mutation to enable ten-minute room and participant recovery across
+the whole LiveKit project. It is off by default. Register an internal mutation
+as `onEvent` to receive sanitized notifications asynchronously. See the
+[maintenance guide](docs/maintenance.md) for the callback signature, retry
+behavior and recovery limits.
 
 <!-- END: Include on https://convex.dev/components -->
 

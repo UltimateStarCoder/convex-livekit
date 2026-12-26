@@ -10,6 +10,7 @@ import schema from "./schema.js";
 const modules = import.meta.glob(["./**/*.*s", "!./**/*.test.ts"]);
 const member = { demoKey: "demo-member-for-tests" };
 const admin = { demoKey: "demo-admin-for-tests" };
+const paginationOpts = { numItems: 20, cursor: null };
 
 function initConvexTest() {
   const t = convexTest(schema, modules);
@@ -33,7 +34,13 @@ test.each(["", "wrong", "demo-member-for-tests"])(
       "Demo access required",
     );
     expect(await t.query(api.example.watchRoom, { demoKey })).toBeNull();
-    expect(await t.query(api.example.listRoomEvents, { demoKey })).toEqual([]);
+    expect(
+      await t.query(api.example.listRoomEvents, { demoKey, paginationOpts }),
+    ).toEqual({
+      page: [],
+      isDone: true,
+      continueCursor: "",
+    });
     await expect(t.action(api.example.endRoom, { demoKey })).rejects.toThrow(
       "Administrator access required",
     );
@@ -92,29 +99,58 @@ test("participants only receive the fields needed to render the dashboard", asyn
         permission: { hidden: true },
       },
     ]);
-  const events = vi.spyOn(LiveKit.prototype, "listEvents").mockResolvedValue([
-    {
-      _id: "event",
-      _creationTime: 0,
-      eventId: "EV",
-      event: "participant_joined",
-      createdAt: 123,
-      participantIdentity: "other",
-      roomName: "demo-room",
-    },
-  ]);
   const state = await t.query(api.example.watchRoom, member);
   expect(state?.isAdmin).toBe(false);
   expect(state?.participants).toEqual([
     { sid: "PA", joinedAt: 123, name: "Alex" },
   ]);
   expect(participants).toHaveBeenCalledWith(expect.anything(), "demo-room");
-  expect(await t.query(api.example.listRoomEvents, member)).toEqual([
-    { eventId: "EV", event: "participant_joined", createdAt: 123 },
-  ]);
+});
+
+test("event pagination checks access on each page and exposes only the event summary", async () => {
+  const t = initConvexTest();
+  const events = vi
+    .spyOn(LiveKit.prototype, "paginateEvents")
+    .mockResolvedValue({
+      page: [
+        {
+          _id: "event",
+          _creationTime: 0,
+          eventId: "EV",
+          event: "participant_joined",
+          createdAt: 123,
+          participantIdentity: "other",
+          roomName: "demo-room",
+        },
+      ],
+      continueCursor: "next",
+      isDone: false,
+    });
+  const nextPage = { ...paginationOpts, cursor: "previous" };
+  expect(
+    await t.query(api.example.listRoomEvents, {
+      demoKey: "wrong",
+      paginationOpts: nextPage,
+    }),
+  ).toEqual({
+    page: [],
+    isDone: true,
+    continueCursor: "",
+  });
+  expect(events).not.toHaveBeenCalled();
+  expect(
+    await t.query(api.example.listRoomEvents, {
+      ...member,
+      paginationOpts: nextPage,
+    }),
+  ).toEqual({
+    page: [{ eventId: "EV", event: "participant_joined", createdAt: 123 }],
+    continueCursor: "next",
+    isDone: false,
+  });
   expect(events).toHaveBeenCalledWith(expect.anything(), {
     roomName: "demo-room",
-    limit: 20,
+    paginationOpts: nextPage,
   });
 });
 
